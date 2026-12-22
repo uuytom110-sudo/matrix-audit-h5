@@ -24,10 +24,11 @@ onMounted(fit)
 let timer
 onMounted(() => {
   if (!total) return
+  const intervalMs = total >= 8 ? 750 : total >= 5 ? 1050 : 1300
   timer = setInterval(() => {
     list.value.unshift(props.records[list.value.length])
     if (done.value) clearInterval(timer)
-  }, 1500)
+  }, intervalMs)
 })
 onBeforeUnmount(() => clearInterval(timer))
 
@@ -44,7 +45,7 @@ function tagClass(s) {
         <div class="flex items-start justify-between gap-2">
           <div>
             <h2 class="text-2xl font-bold tracking-tight">有谁举报了我</h2>
-            <p class="num mt-0.5 text-xs text-[#64748B]">当前查询账号: {{ account }}</p>
+            <p class="num mt-0.5 text-xs text-[#64748B]">当前查询账号: {{ account }}<span v-if="done"> · 共 {{ total }} 条记录</span></p>
           </div>
           <button aria-label="关闭" class="press w-8 h-8 text-xl text-[#94A3B8]" @click="$emit('close')">×</button>
         </div>
@@ -60,9 +61,10 @@ function tagClass(s) {
         </div>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto p-3">
-        <div v-if="!total" class="py-14 text-center">
-          <p class="font-medium">暂未匹配到举报记录</p>
-          <p class="mt-1 text-sm text-[#94A3B8]">请核对账号，或切换平台后重新查询</p>
+        <div v-if="!total" class="card my-6 px-6 py-12 text-center">
+          <div class="mx-auto mb-3 w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl font-bold">✓</div>
+          <p class="font-semibold text-[#0F172A]">近期未检测到有效举报记录</p>
+          <p class="mt-1.5 text-xs text-[#64748B] leading-relaxed">该账号在当前监控周期内状态平稳，暂未匹配到关联投诉工单</p>
         </div>
         <template v-else>
           <div v-if="!done" class="card p-4 mb-3 animate-pulse space-y-3" aria-hidden="true">

@@ -219,11 +219,37 @@ try {
 
   const [q1St, q1Body, queryWireEncrypted] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { nonce: 'enc-n1' })
   const after1 = store.db.findCardKey(card1.code)
+  const validRecords = Array.isArray(q1Body.records) &&
+    q1Body.records.length >= 0 &&
+    q1Body.records.length <= 10 &&
+    q1Body.records.every(r => Boolean(r.time && r.status && /\*{8,}/.test(r.reporter) && r.type && r.reason && r.recordNo?.startsWith('WXJC-')))
   check(
-    '密文签名查询成功（抓包层响应全密文，解密后含 5 条结构化记录）',
-    q1St === 200 && queryWireEncrypted && q1Body.records?.length === 5 && q1Body.remainingUses === 1
+    '密文签名查询成功（抓包层响应全密文，解密后含 0–10 条强遮挡随机结构化记录）',
+    q1St === 200 && queryWireEncrypted && validRecords && q1Body.remainingUses === 1,
+    `count=${q1Body.records?.length}`
   )
   check('核销后次数事务原子扣减', after1.used_count === 1 && after1.status === 'ACTIVE', `used=${after1.used_count}/${after1.max_uses}`)
+
+  // 额外抽样验证多平台模拟引擎：条数在 0–10 随机抖动且举报人 ID 随机高遮挡
+  const { generateReportRecords } = await import('./mockEngine.js')
+  const sampleCounts = new Set()
+  const sampleReporters = new Set()
+  let allMasked = true
+  for (let i = 0; i < 40; i++) {
+    const plat = ['wechat', 'douyin', 'kuaishou', 'xiaohongshu'][i % 4]
+    const recs = generateReportRecords(plat, 'sample_user_01')
+    sampleCounts.add(recs.length)
+    if (recs.length < 0 || recs.length > 10) allMasked = false
+    for (const r of recs) {
+      sampleReporters.add(r.reporter)
+      if (!/\*{8,10}/.test(r.reporter)) allMasked = false
+    }
+  }
+  check(
+    '多平台数据引擎 0–10 随机抖动且举报人 ID 强遮挡不重复',
+    allMasked && sampleCounts.size >= 4 && sampleReporters.size >= 20,
+    `counts=[${[...sampleCounts].sort((a, b) => a - b).join(',')}] uniqueReporters=${sampleReporters.size}`
+  )
 
   // 7. 密文篡改、错误签名、过期时间戳、重放拦截
   const [tamperSt, tamperBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { tamperCipher: true })
