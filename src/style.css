@@ -1,0 +1,59 @@
+@tailwind base; @tailwind components; @tailwind utilities;
+:root{--brand-rgb:7 193 96;--accent-rgb:7 193 96;--ease:cubic-bezier(.16,1,.3,1)}
+body{background:#ECEEF1;color:#0F172A;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;-webkit-tap-highlight-color:transparent}
+.num{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+@layer components{
+ .card{@apply rounded-2xl bg-white;border:1px solid rgba(15,23,42,.06);box-shadow:0 1px 2px rgba(0,0,0,.03),0 8px 24px -4px rgba(0,0,0,.04)}
+ .press{transition:all .4s var(--ease)} .press:active{transform:scale(.97)}
+ .press:focus-visible{outline:2px solid rgb(var(--brand-rgb));outline-offset:2px}
+ .field{@apply w-full h-12 px-3.5 rounded-xl bg-[#F3F4F6] text-base outline-none;transition:all .4s var(--ease)}
+ .field:focus{@apply bg-white;box-shadow:0 0 0 1.5px rgb(var(--brand-rgb)),0 0 0 5px rgb(var(--brand-rgb)/.1)}
+ .mask{@apply fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-md}
+ .sheet{@apply w-full max-w-[398px] max-h-[85vh] bg-white rounded-3xl;box-shadow:0 16px 40px -12px rgba(15,23,42,.18)}
+ .spin{@apply inline-block w-4 h-4 rounded-full border-[1.5px] border-current border-r-transparent animate-spin}
+}
+.glow{position:absolute;inset:0 0 auto;height:340px;pointer-events:none;background:rgb(var(--brand-rgb)/.09);-webkit-mask-image:radial-gradient(75% 100% at 50% 0,#000,transparent);mask-image:radial-gradient(75% 100% at 50% 0,#000,transparent);transition:background-color .8s var(--ease)}
+.rise-enter-active{transition:opacity .45s var(--ease),transform .45s var(--ease)}
+.rise-leave-active{transition:opacity .12s}
+.rise-enter-from{opacity:0;transform:translateY(6px)}.rise-leave-to{opacity:0}
+.pop-enter-active,.pop-leave-active{transition:opacity .4s var(--ease)}
+.pop-enter-active .sheet{transition:transform .55s var(--ease)}
+.pop-enter-from,.pop-leave-to{opacity:0}.pop-enter-from .sheet{transform:translateY(16px) scale(.96)}
+.list-enter-active,.list-move{transition:opacity .7s var(--ease),transform .7s var(--ease),filter .7s var(--ease)}
+.list-enter-from{opacity:0;transform:translateY(-18px) scale(.96);filter:blur(4px)}
+.sheen{position:relative;overflow:hidden}
+.sheen:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:sheen 1.6s var(--ease) infinite}
+@keyframes sheen{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.check{stroke-dasharray:14;animation:draw .5s var(--ease) both}
+@keyframes draw{from{stroke-dashoffset:14}to{stroke-dashoffset:0}}
+.halo{animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{50%{box-shadow:0 0 0 5px rgb(var(--brand-rgb)/.12)}}
+@media (prefers-reduced-motion:reduce){*,*:after{transition:none!important;animation:none!important}}
+.mask{align-items:flex-end;padding:0}
+.sheet{max-width:430px;max-height:92vh;border-radius:28px 28px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+.pop-enter-from .sheet,.pop-leave-to .sheet{transform:translateY(100%)}
+.pop-leave-active .sheet{transition:transform .4s var(--ease)}
+.row{display:flex;align-items:center;gap:12px;min-height:60px;padding:0 16px;transition:background-color .4s var(--ease)}
+.row:focus-within{background:rgb(var(--brand-rgb)/.05);box-shadow:inset 0 0 0 1.5px rgb(var(--brand-rgb))}
+.row input{flex:1;min-width:0;width:100%;height:58px;background:transparent;outline:none;font-size:16px}
+/* 液态玻璃:CSS 近似实现 */
+.glow{height:100%;background:radial-gradient(80% 40% at 15% 8%,rgb(var(--brand-rgb)/.28),transparent 70%),radial-gradient(70% 38% at 95% 36%,rgb(var(--accent-rgb)/.2),transparent 70%),radial-gradient(90% 40% at 30% 95%,rgb(var(--brand-rgb)/.16),transparent 70%);-webkit-mask-image:none;mask-image:none}
+.card,.lens,.sheet{-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border:1px solid rgba(255,255,255,.75)}
+.card{background:linear-gradient(145deg,rgba(255,255,255,.72),rgba(255,255,255,.42));box-shadow:inset 0 1px 0 #fff,inset 0 -8px 20px -14px rgb(var(--brand-rgb)/.35),0 0 0 1px rgba(15,23,42,.04),0 10px 30px -8px rgba(15,23,42,.1)}
+.lens{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(160deg,rgba(255,255,255,.92),rgba(255,255,255,.45));box-shadow:inset 0 1px 1px #fff,inset 0 -5px 10px -6px rgb(var(--brand-rgb)/.5),0 4px 12px -3px rgba(15,23,42,.18);animation:wobble .6s var(--ease)}
+@keyframes wobble{35%{transform:scale(1.14,.9)}65%{transform:scale(.97,1.03)}}
+button.bg-brand{background-image:linear-gradient(180deg,rgba(255,255,255,.3),transparent 48%,rgba(255,255,255,.1));box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -6px 12px -6px rgba(255,255,255,.45),0 10px 24px -8px rgb(var(--brand-rgb)/.55)}
+button.bg-brand:active{transform:scale(1.03,.97)}
+.mask{background:rgba(15,23,42,.24)}
+.sheet{background:rgba(248,249,251,.76)!important;box-shadow:inset 0 1px 0 #fff,0 -12px 40px -12px rgba(15,23,42,.25)}
+.sheet header,.sheet footer{background:rgba(255,255,255,.45)}
+@media (prefers-reduced-transparency:reduce){.card,.lens{background:#fff}.sheet{background:#F6F7F9!important}}
+/* 输入框 */
+.box{display:flex;align-items:center;height:56px;padding:0 6px 0 16px;border-radius:16px;background:rgba(255,255,255,.55);border:1.5px solid rgba(255,255,255,.8);box-shadow:inset 0 1px 3px rgba(15,23,42,.07),0 0 0 1px rgba(15,23,42,.05);transition:all .4s var(--ease)}
+.box:focus-within{background:#fff;border-color:rgb(var(--brand-rgb));box-shadow:0 0 0 4px rgb(var(--brand-rgb)/.14)}
+.box.bad{border-color:#DC2626;animation:shake .4s}
+.box input{flex:1;min-width:0;width:100%;height:100%;background:transparent;outline:none;font-size:16px;caret-color:rgb(var(--accent-rgb))}
+.box input::placeholder{color:#94A3B8;font-size:14px;font-family:-apple-system,"PingFang SC",sans-serif}
+.mini{flex:none;min-width:44px;height:44px;font-size:13px;color:#475569;border-radius:12px}
+.mini:focus-visible{outline:2px solid rgb(var(--brand-rgb))}
+@keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}

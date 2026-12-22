@@ -1,0 +1,46 @@
+export const platforms = [
+  {
+    key: 'wechat',
+    name: '微信',
+    title: '微信查举报',
+    subtitle: '微信平台内置官方监控中心',
+    accountLabel: '微信号',
+    brand: '7 193 96',
+    accent: '7 193 96',
+    hint: '请输入微信号',
+    icon: 'M4 5h16v11H10l-4 4v-4H4z'
+  },
+  {
+    key: 'douyin',
+    name: '抖音',
+    title: '抖音查举报',
+    subtitle: '抖音平台内置官方监控中心',
+    accountLabel: '抖音号',
+    brand: '22 24 35',
+    accent: '254 44 85',
+    hint: '请输入抖音号 / 主页 ID',
+    icon: 'M10 17a3 3 0 1 1-3-3h3V4c1 3 3 5 7 5'
+  },
+  {
+    key: 'kuaishou',
+    name: '快手',
+    title: '快手查举报',
+    subtitle: '快手平台内置官方监控中心',
+    accountLabel: '快手号',
+    brand: '255 73 6',
+    accent: '255 73 6',
+    hint: '请输入快手号 / 快手 ID',
+    icon: 'M4 6h11v12H4zM15 10l5-3v10l-5-3'
+  },
+  {
+    key: 'xiaohongshu',
+    name: '小红书',
+    title: '小红书查举报',
+    subtitle: '小红书平台内置官方监控中心',
+    accountLabel: '小红书号',
+    brand: '255 36 66',
+    accent: '255 36 66',
+    hint: '请输入小红书号',
+    icon: 'M6 4h12v16l-6-4-6 4z'
+  }
+]

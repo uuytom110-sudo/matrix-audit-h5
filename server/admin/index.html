@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>卡密管理后台</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #111827;
+      --accent: #07c160;
+      --danger: #dc2626;
+      --warn: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+    .login-wrap {
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04); padding: 20px;
+    }
+    .login-card { width: 100%; max-width: 380px; padding: 28px; }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+    h2 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+    input, select {
+      width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--border);
+      border-radius: 10px; font-size: 14px; outline: none; background: #fff;
+    }
+    input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.08); }
+    button {
+      height: 40px; padding: 0 16px; border: none; border-radius: 10px; font-size: 14px;
+      font-weight: 600; cursor: pointer; transition: opacity .15s, transform .1s;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-ghost { background: #f1f5f9; color: var(--text); }
+    .btn-danger { background: #fee2e2; color: var(--danger); }
+    .btn-sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap;
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px;
+    }
+    .stat-box { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .gen-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; align-items: end;
+    }
+    .gen-out {
+      margin-top: 14px; padding: 12px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px;
+    }
+    .gen-out textarea {
+      width: 100%; min-height: 92px; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-size: 13px; resize: vertical; background: #fff;
+    }
+    .toolbar {
+      display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 14px;
+    }
+    .toolbar-left { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; }
+    .toolbar-left input { max-width: 240px; }
+    .toolbar-left select { max-width: 150px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; background: #f8fafc; }
+    .badge {
+      display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    }
+    .b-ACTIVE { background: #dcfce7; color: #166534; }
+    .b-EXHAUSTED { background: #fef3c7; color: #92400e; }
+    .b-DISABLED { background: #fee2e2; color: #991b1b; }
+    .code-btn {
+      background: #f8fafc; border: 1px solid var(--border); color: var(--text);
+      height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600;
+    }
+    .actions { display: flex; gap: 6px; }
+    .err { color: var(--danger); font-size: 13px; margin-top: 10px; min-height: 18px; }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; background: #0f172a; color: #fff;
+      padding: 10px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.2);
+      z-index: 99; opacity: 0; transform: translateY(10px); transition: all .2s;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <!-- 登录视图 -->
+  <section id="loginView" class="login-wrap">
+    <form id="loginForm" class="card login-card">
+      <h1>卡密管理后台</h1>
+      <p class="sub">请输入环境变量 ADMIN_PASSWORD 配置的管理员密码</p>
+      <label for="adminPass">管理员密码</label>
+      <input id="adminPass" type="password" placeholder="请输入管理密码" autocomplete="current-password" required />
+      <p id="loginErr" class="err"></p>
+      <button type="submit" id="loginBtn" class="btn-primary" style="width:100%;margin-top:6px;">登录后台</button>
+    </form>
+  </section>
+
+  <!-- 管理主视图 -->
+  <main id="appView" class="container hidden">
+    <div class="topbar">
+      <div>
+        <h1>卡密管理中心</h1>
+        <p class="sub" style="margin:0;">SQLite 持久化 · 批量生成 / 启停 / 核销监控</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="refreshBtn" class="btn-ghost" type="button">刷新列表</button>
+        <button id="logoutBtn" class="btn-danger" type="button">退出登录</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat-box"><div class="stat-label">卡密总数</div><div id="stTotal" class="stat-val mono">0</div></div>
+      <div class="stat-box"><div class="stat-label">有效 (ACTIVE)</div><div id="stActive" class="stat-val mono" style="color:#16a34a;">0</div></div>
+      <div class="stat-box"><div class="stat-label">已用尽 (EXHAUSTED)</div><div id="stExhausted" class="stat-val mono" style="color:#d97706;">0</div></div>
+      <div class="stat-box"><div class="stat-label">已禁用 (DISABLED)</div><div id="stDisabled" class="stat-val mono" style="color:#dc2626;">0</div></div>
+      <div class="stat-box"><div class="stat-label">累计核销次数</div><div id="stUsed" class="stat-val mono">0</div></div>
+    </div>
+
+    <section class="card" style="margin-bottom:18px;">
+      <h2>一键批量生成卡密</h2>
+      <form id="genForm" class="gen-grid">
+        <div>
+          <label for="genCount">生成数量 (1-200)</label>
+          <input id="genCount" type="number" min="1" max="200" value="10" required />
+        </div>
+        <div>
+          <label for="genUses">单张可用次数</label>
+          <input id="genUses" type="number" min="1" max="10000" value="5" required />
+        </div>
+        <div>
+          <label for="genDays">有效天数 (0=永久)</label>
+          <input id="genDays" type="number" min="0" max="3650" value="30" required />
+        </div>
+        <div>
+          <label for="genPrefix">卡密前缀</label>
+          <input id="genPrefix" type="text" maxlength="8" value="CK" />
+        </div>
+        <div>
+          <button id="genBtn" type="submit" class="btn-accent" style="width:100%;">批量生成</button>
+        </div>
+      </form>
+      <div id="genResult" class="gen-out hidden">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong id="genSummary" style="font-size:13px;"></strong>
+          <button id="copyAllBtn" type="button" class="btn-primary btn-sm">一键复制全部</button>
+        </div>
+        <textarea id="genCodes" class="mono" readonly></textarea>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input id="searchInput" type="search" placeholder="搜索卡密关键字..." />
+          <select id="statusFilter">
+            <option value="">全部状态</option>
+            <option value="ACTIVE">有效 (ACTIVE)</option>
+            <option value="EXHAUSTED">已用尽 (EXHAUSTED)</option>
+            <option value="DISABLED">已禁用 (DISABLED)</option>
+          </select>
+        </div>
+        <span id="listCount" class="sub" style="margin:0;">共 0 条</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>卡密 (点击复制)</th>
+              <th>已用 / 总次数</th>
+              <th>状态</th>
+              <th>过期时间</th>
+              <th>创建时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="cardsBody">
+            <tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:28px;">暂无数据</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const $ = id => document.getElementById(id)
+    let toastTimer
+
+    function toast(msg) {
+      const el = $('toast')
+      el.textContent = msg
+      el.classList.add('show')
+      clearTimeout(toastTimer)
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2200)
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text)
+      } catch {
+        const ta = document.createElement('textarea')
+        ta.value = text
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      toast('已复制到剪贴板')
+    }
+
+    function fmtTime(ms) {
+      if (!ms) return '永久有效'
+      const d = new Date(ms)
+      const p = n => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        ...opts
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        if (res.status === 401) showLogin()
+        throw new Error(data.error || `HTTP ${res.status}`)
+      }
+      return data
+    }
+
+    function showLogin() {
+      $('loginView').classList.remove('hidden')
+      $('appView').classList.add('hidden')
+    }
+
+    function showApp() {
+      $('loginView').classList.add('hidden')
+      $('appView').classList.remove('hidden')
+    }
+
+    async function loadCards() {
+      const params = new URLSearchParams()
+      if ($('statusFilter').value) params.set('status', $('statusFilter').value)
+      if ($('searchInput').value.trim()) params.set('search', $('searchInput').value.trim())
+      const data = await api('/api/admin/cards?' + params.toString())
+      const st = data.stats || {}
+      $('stTotal').textContent = st.total || 0
+      $('stActive').textContent = st.active || 0
+      $('stExhausted').textContent = st.exhausted || 0
+      $('stDisabled').textContent = st.disabled || 0
+      $('stUsed').textContent = st.totalUsed || 0
+
+      const items = data.items || []
+      $('listCount').textContent = `当前显示 ${items.length} 条`
+      const tbody = $('cardsBody')
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:28px;">没有匹配的卡密</td></tr>'
+        return
+      }
+      tbody.innerHTML = items.map(c => {
+        const isDisabled = c.status === 'DISABLED'
+        const toggleLabel = isDisabled ? '启用' : '禁用'
+        const nextStatus = isDisabled ? 'ACTIVE' : 'DISABLED'
+        const expired = c.expires_at && c.expires_at <= Date.now()
+        return `
+          <tr>
+            <td class="mono">#${c.id}</td>
+            <td><button type="button" class="code-btn mono" data-copy="${c.code}">${c.code}</button></td>
+            <td class="mono">${c.used_count} / ${c.max_uses}</td>
+            <td><span class="badge b-${c.status}">${c.status}${expired ? ' · 已过期' : ''}</span></td>
+            <td class="mono">${fmtTime(c.expires_at)}</td>
+            <td class="mono">${fmtTime(c.created_at)}</td>
+            <td>
+              <div class="actions">
+                <button type="button" class="btn-ghost btn-sm" data-toggle="${c.id}" data-next="${nextStatus}">${toggleLabel}</button>
+                <button type="button" class="btn-danger btn-sm" data-del="${c.id}" data-code="${c.code}">删除</button>
+              </div>
+            </td>
+          </tr>`
+      }).join('')
+    }
+
+    $('loginForm').addEventListener('submit', async e => {
+      e.preventDefault()
+      $('loginErr').textContent = ''
+      $('loginBtn').disabled = true
+      try {
+        await api('/api/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ password: $('adminPass').value })
+        })
+        $('adminPass').value = ''
+        showApp()
+        await loadCards()
+        toast('登录成功')
+      } catch (err) {
+        const map = {
+          INVALID_ADMIN_PASSWORD: '管理员密码错误',
+          ADMIN_NOT_CONFIGURED: '服务端未配置 ADMIN_PASSWORD 环境变量',
+          RATE_LIMITED: '尝试次数过多，请稍后再试'
+        }
+        $('loginErr').textContent = map[err.message] || '登录失败：' + err.message
+      } finally {
+        $('loginBtn').disabled = false
+      }
+    })
+
+    $('logoutBtn').addEventListener('click', async () => {
+      await api('/api/admin/logout', { method: 'POST' }).catch(() => {})
+      showLogin()
+      toast('已退出登录')
+    })
+
+    $('refreshBtn').addEventListener('click', () => loadCards().then(() => toast('列表已刷新')))
+    $('statusFilter').addEventListener('change', () => loadCards())
+    let searchDebounce
+    $('searchInput').addEventListener('input', () => {
+      clearTimeout(searchDebounce)
+      searchDebounce = setTimeout(loadCards, 250)
+    })
+
+    $('genForm').addEventListener('submit', async e => {
+      e.preventDefault()
+      $('genBtn').disabled = true
+      try {
+        const res = await api('/api/admin/cards/generate', {
+          method: 'POST',
+          body: JSON.stringify({
+            count: Number($('genCount').value),
+            maxUses: Number($('genUses').value),
+            days: Number($('genDays').value),
+            prefix: $('genPrefix').value.trim() || 'CK'
+          })
+        })
+        const codes = (res.items || []).map(x => x.code).join('\n')
+        $('genSummary').textContent = `已生成 ${res.count} 张卡密`
+        $('genCodes').value = codes
+        $('genResult').classList.remove('hidden')
+        await loadCards()
+        toast(`成功生成 ${res.count} 张卡密`)
+      } catch (err) {
+        toast('生成失败：' + err.message)
+      } finally {
+        $('genBtn').disabled = false
+      }
+    })
+
+    $('copyAllBtn').addEventListener('click', () => copyText($('genCodes').value))
+
+    $('cardsBody').addEventListener('click', async e => {
+      const btn = e.target.closest('button')
+      if (!btn) return
+      if (btn.dataset.copy) {
+        return copyText(btn.dataset.copy)
+      }
+      if (btn.dataset.toggle) {
+        try {
+          await api(`/api/admin/cards/${btn.dataset.toggle}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: btn.dataset.next })
+          })
+          await loadCards()
+          toast('状态已更新')
+        } catch (err) {
+          toast('更新失败：' + err.message)
+        }
+        return
+      }
+      if (btn.dataset.del) {
+        if (!confirm(`确认删除卡密 ${btn.dataset.code}？删除后不可恢复。`)) return
+        try {
+          await api(`/api/admin/cards/${btn.dataset.del}`, { method: 'DELETE' })
+          await loadCards()
+          toast('已删除卡密')
+        } catch (err) {
+          toast('删除失败：' + err.message)
+        }
+      }
+    })
+
+    ;(async function init() {
+      try {
+        await api('/api/admin/me')
+        showApp()
+        await loadCards()
+      } catch {
+        showLogin()
+      }
+    })()
+  </script>
+</body>
+</html>
