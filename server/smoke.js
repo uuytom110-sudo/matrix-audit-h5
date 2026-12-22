@@ -152,15 +152,21 @@ try {
     'POST',
     '/api/admin/login',
     { password: process.env.ADMIN_PASSWORD },
-    { 'X-Admin-Action': '1', Origin: 'https://evil-attacker.example' }
+    { 'X-Admin-Action': '1', Origin: 'https://evil-attacker.example', 'Sec-Fetch-Site': 'cross-site' }
   )
-  check('后台写接口跨源 Origin 被 CSRF 拦截 (403)', crossOriginStatus === 403 && crossOriginBody.error === 'CSRF_BLOCKED')
+  check('后台写接口跨站请求被 CSRF 拦截 (403)', crossOriginStatus === 403 && crossOriginBody.error === 'CSRF_BLOCKED')
 
+  // 模拟 Cloudflare Worker (app.xierimei.club) -> SnapDeploy Ingress 改写 X-Forwarded-Host 后的真实浏览器同源登录
   const [adminLoginStatus, adminLoginBody, adminHeaders] = await reqJson(
     'POST',
     '/api/admin/login',
     { password: process.env.ADMIN_PASSWORD },
-    { 'X-Admin-Action': '1' }
+    {
+      'X-Admin-Action': '1',
+      Origin: 'https://app.xierimei.club',
+      'X-Forwarded-Host': 'matrix-audit-h-5693d.containers.snapdeploy.app',
+      'Sec-Fetch-Site': 'same-origin'
+    }
   )
   const setCookie = adminHeaders.get('set-cookie') || ''
   const adminCookie = setCookie.split(';')[0]

@@ -156,19 +156,36 @@ export function createApp({
     next()
   }
 
-  // 后台 CSRF 防护：要求自定义请求头 X-Admin-Action: 1 且（存在 Origin 时）必须同源
+  // 后台 CSRF 防护：强制要求自定义头 X-Admin-Action: 1（跨站表单无法伪造，且服务端未开 CORS）
+  // 同时结合浏览器不可伪造的 Sec-Fetch-Site 头，兼容 Cloudflare Worker -> SnapDeploy 双层反向代理改写 Host 的场景
   function requireAdminCsrf(req, res, next) {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
     if (req.get('x-admin-action') !== '1') {
       return fail(res, 403, 'CSRF_BLOCKED')
     }
-    const origin = req.get('origin')
-    if (origin) {
-      let originHost = ''
-      try { originHost = new URL(origin).host } catch { return fail(res, 403, 'CSRF_BLOCKED') }
-      const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()
-      if (!originHost || !expectedHost || originHost !== expectedHost) {
-        return fail(res, 403, 'CSRF_BLOCKED')
+    const secFetchSite = (req.get('sec-fetch-site') || '').toLowerCase()
+    if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+      return fail(res, 403, 'CSRF_BLOCKED')
+    }
+    // 若无 Sec-Fetch-Site 但携带了 Origin，则校验 Origin 是否属于当前 Host / X-Edge-Host / ALLOWED_ORIGINS
+    if (!secFetchSite) {
+      const origin = req.get('origin')
+      if (origin) {
+        let originHost = ''
+        try { originHost = new URL(origin).host } catch { return fail(res, 403, 'CSRF_BLOCKED') }
+        const extraAllowed = (process.env.ALLOWED_HOSTS || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+        const candidates = [
+          ...(req.get('x-edge-host') || '').split(','),
+          ...(req.get('x-forwarded-host') || '').split(','),
+          req.get('host') || '',
+          ...extraAllowed
+        ].map(s => s.trim()).filter(Boolean)
+        if (!originHost || !candidates.includes(originHost)) {
+          return fail(res, 403, 'CSRF_BLOCKED')
+        }
       }
     }
     next()
