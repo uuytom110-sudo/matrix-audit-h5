@@ -5,7 +5,6 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { employees } from './config.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_DB_PATH = path.join(__dirname, 'data', 'app.db')
@@ -70,17 +69,14 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     CREATE INDEX IF NOT EXISTS idx_audit_emp_at ON audit_logs(employee_id, at);
   `)
 
-  // 可选初始化演示卡密（通过 SEED_DEMO_TOKEN=false 关闭）
+  // 可选初始化演示卡密（仅在 SEED_DEMO_TOKEN=true 时写入）
   if (process.env.SEED_DEMO_TOKEN === 'true') {
-    const demo = employees[0]
-    if (demo?.code) {
-      const existing = sqlite.prepare('SELECT id FROM card_keys WHERE code = ?').get(demo.code)
-      if (!existing) {
-        sqlite.prepare(`
-          INSERT INTO card_keys (code, max_uses, used_count, expires_at, status, created_at)
-          VALUES (?, ?, 0, ?, 'ACTIVE', ?)
-        `).run(demo.code, 1000, Date.now() + 365 * 86400 * 1000, Date.now())
-      }
+    const existing = sqlite.prepare('SELECT id FROM card_keys WHERE code = ?').get('DEMO-2026')
+    if (!existing) {
+      sqlite.prepare(`
+        INSERT INTO card_keys (code, max_uses, used_count, expires_at, status, created_at)
+        VALUES ('DEMO-2026', 1000, 0, ?, 'ACTIVE', ?)
+      `).run(Date.now() + 365 * 86400 * 1000, Date.now())
     }
   }
 
