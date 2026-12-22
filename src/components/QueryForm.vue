@@ -42,7 +42,7 @@ function submit() {
         <div>
           <label for="account" class="block mb-2 pl-1 text-[13px] text-[#475569]">{{ platform.accountLabel }}</label>
           <div class="box" :class="(tip.field === 'account' || live) && 'bad'">
-            <input id="account" ref="accountInput" v-model="form.account" class="num" :placeholder="platform.hint" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+            <input id="account" ref="accountInput" v-model="form.account" class="num" :placeholder="platform.hint" :inputmode="platform.key === 'qq' ? 'numeric' : 'text'" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
             <button v-show="form.account" type="button" class="mini press" aria-label="清除账号" @click="clear">✕</button>
           </div>
           <p class="mt-2 px-1 flex justify-between gap-3 text-xs" :class="live ? 'text-red-600' : 'text-[#475569]'" aria-live="polite">

@@ -16,8 +16,8 @@ process.env.ADMIN_SIGN_SECRET = 'smoke-admin-master-secret-fedcba9876543210'
 process.env.ADMIN_PASSWORD = 'SmokeAdminPass!2026'
 process.env.ORIGIN_SECRET = 'edge-worker-shared-secret-2026'
 process.env.ENFORCE_ENCRYPTED_PAYLOAD = 'true'
-process.env.RATE_QUERY_PER_ROUTE = '5'
-process.env.RATE_QUERY_PER_ACCT = '5'
+process.env.RATE_QUERY_PER_ROUTE = '6'
+process.env.RATE_QUERY_PER_ACCT = '6'
 process.env.RATE_QUERY_PER_IP = '50'
 process.env.RATE_LOGIN_PER_IP = '40'
 
@@ -230,28 +230,32 @@ try {
   )
   check('核销后次数事务原子扣减', after1.used_count === 1 && after1.status === 'ACTIVE', `used=${after1.used_count}/${after1.max_uses}`)
 
-  // 额外抽样验证多平台模拟引擎：条数在 0–10 随机抖动且举报人 ID 随机高遮挡
+  // 额外抽样验证五大平台模拟引擎（含 QQ）：条数在 0–10 随机抖动且举报人 ID 随机高遮挡
   const { generateReportRecords } = await import('./mockEngine.js')
   const sampleCounts = new Set()
   const sampleReporters = new Set()
   let allMasked = true
-  for (let i = 0; i < 40; i++) {
-    const plat = ['wechat', 'douyin', 'kuaishou', 'xiaohongshu'][i % 4]
-    const recs = generateReportRecords(plat, 'sample_user_01')
+  for (let i = 0; i < 50; i++) {
+    const plat = ['wechat', 'qq', 'douyin', 'kuaishou', 'xiaohongshu'][i % 5]
+    const recs = generateReportRecords(plat, plat === 'qq' ? '384920156' : 'sample_user_01')
     sampleCounts.add(recs.length)
     if (recs.length < 0 || recs.length > 10) allMasked = false
     for (const r of recs) {
       sampleReporters.add(r.reporter)
       if (!/\*{8,10}/.test(r.reporter)) allMasked = false
+      if (plat === 'qq' && !r.recordNo?.startsWith('QQJC-')) allMasked = false
     }
   }
   check(
-    '多平台数据引擎 0–10 随机抖动且举报人 ID 强遮挡不重复',
-    allMasked && sampleCounts.size >= 4 && sampleReporters.size >= 20,
+    '五大平台数据引擎(含QQ) 0–10 随机抖动且举报人 ID 强遮挡不重复',
+    allMasked && sampleCounts.size >= 4 && sampleReporters.size >= 25,
     `counts=[${[...sampleCounts].sort((a, b) => a - b).join(',')}] uniqueReporters=${sampleReporters.size}`
   )
 
-  // 7. 密文篡改、错误签名、过期时间戳、重放拦截
+  // 7. 密文篡改、错误签名、过期时间戳、重放拦截与 QQ 格式校验
+  const [badQqSt, badQqBody] = await encryptedSignedQuery(s1, 'qq', '012345')
+  check('QQ号以 0 开头非法格式拦截 (BAD_ACCOUNT)', badQqSt === 400 && badQqBody.error === 'BAD_ACCOUNT')
+
   const [tamperSt, tamperBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { tamperCipher: true })
   check('抓包篡改密文字节被 AES-GCM 认证标签拦截 (BAD_ENCRYPTED_PAYLOAD)', tamperSt === 400 && tamperBody.error === 'BAD_ENCRYPTED_PAYLOAD')
 
@@ -264,10 +268,10 @@ try {
   const [replaySt, replayBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { nonce: 'enc-n1' })
   check('重放密文数据包拦截 (REPLAYED_REQUEST)', replaySt === 401 && replayBody.error === 'REPLAYED_REQUEST')
 
-  // 8. 次数耗尽与刷新令牌复用家族吊销
-  const [q2St, q2Body] = await encryptedSignedQuery(s1, 'douyin', 'dy_demo_391')
+  // 8. QQ 正常密文查询触发次数耗尽与刷新令牌复用家族吊销
+  const [q2St, q2Body] = await encryptedSignedQuery(s1, 'qq', '384920156')
   const [q3St, q3Body] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808')
-  check('次数用尽自动转 EXHAUSTED 且后续拦截', q2St === 200 && q2Body.remainingUses === 0 && q3St === 403 && q3Body.error === 'TOKEN_EXHAUSTED')
+  check('QQ 密文查询成功且次数用尽自动转 EXHAUSTED', q2St === 200 && q2Body.remainingUses === 0 && q3St === 403 && q3Body.error === 'TOKEN_EXHAUSTED')
 
   const [r1St, r1] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: s1.refreshToken }, hs)
   const [r2St] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: s1.refreshToken }, hs)
@@ -278,7 +282,7 @@ try {
   const [highCard] = store.db.createCardKeys({ count: 1, maxUses: 20, days: 7, prefix: 'LIM' })
   const [, limSess] = await encryptedAuthPost('/api/auth/login', { authCode: highCard.code }, hs, '198.51.100.77')
   let hitRateLimit = false
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     const [st, body] = await encryptedSignedQuery(limSess, 'kuaishou', 'ks_demo_001', { ip: '198.51.100.77' })
     if (st === 429 && body.error === 'RATE_LIMITED') {
       hitRateLimit = true

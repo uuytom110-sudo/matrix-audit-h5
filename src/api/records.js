@@ -74,6 +74,24 @@ const PLATFORM_DICT = {
       { type: '关注关系变动关联投诉', reason: '互相关注、取消关注或移除粉丝操作前后产生社交摩擦，被关联账号持有人提交综合行为投诉', channel: '小红书安全中心回传' },
       { type: '发现页公域流量负向反馈', reason: '账号内容及互动痕迹在公域推荐曝光期间收到陌生受众提交的社区体验投诉，已完成后台归档', channel: '小红书笔记举报入口' }
     ]
+  },
+  qq: {
+    prefix: 'QQJC',
+    nodes: ['深圳主干安全节点-01', '华南QQ风控节点-04', '华东即时通信审计节点-06', '上海社交合规节点-03', '北京内容巡检节点-08', '成都边缘回溯节点-02'],
+    cases: [
+      { type: '私聊会话言论争议投诉', reason: '好友私聊或临时会话交互中存在措辞分歧内容，经会话相对方通过客户端安全面板提交人工复核申请', channel: 'QQ客户端会话举报入口' },
+      { type: 'QQ群聊公共秩序反馈', reason: '多人群组聊天场景下连续发言、刷屏或讨论立场冲突，被群成员或群管理端上报秩序巡检工单', channel: 'QQ群安全巡检回传' },
+      { type: 'QQ空间动态图文核查', reason: '空间公开发布的说说文案、配图或转发动态被好友关系链用户标记不适信息，已纳入空间合规留档', channel: 'QQ空间内容反馈通道' },
+      { type: '高频消息触达打扰上报', reason: '短周期内单向连续发送消息、语音或触发强提醒通知，被接收端依据防骚扰策略提交触达限制反馈', channel: '腾讯QQ安全中心通道' },
+      { type: '群文件及外部卡片转发投诉', reason: '会话或群聊内分享的第三方网页卡片、群文件或小程序链接被接收方上报疑似诱导点击核验', channel: 'QQ群安全巡检回传' },
+      { type: '好友添加及来源验证异常', reason: '通过群聊或号码检索发起的好友验证请求触发受访账号防打扰阈值，系统已登记单向投诉信号', channel: '腾讯QQ安全中心通道' },
+      { type: '关系链解除关联纠纷上报', reason: '好友关系删除或单向屏蔽操作前后存在未结沟通争议，由关联方通过安全中心补充提交历史聊天凭证', channel: '腾讯QQ安全中心通道' },
+      { type: '个人资料卡及签名合规核查', reason: '公开资料卡展示的头像、昵称、个性签名或封面视觉被其他用户发起合规性复核，已完成快照归档', channel: '账号资料合规同步通道' },
+      { type: '自定义表情及图片语义反馈', reason: '会话传输的自定义表情包或截图素材被交互对象标记存在语义冒犯风险，已同步至内容安全队列', channel: 'QQ客户端会话举报入口' },
+      { type: '实时语音及视频呼叫打扰', reason: '发起语音通话、视频请求或群语音互动期间未获应答或沟通中断，被受叫方提交实时通信打扰反馈', channel: 'QQ客户端会话举报入口' },
+      { type: 'QQ频道及社群互动投诉', reason: '在兴趣频道、游戏社群或扩列讨论区的公开发言引发其他成员异议，经社区自律入口提交记录', channel: 'QQ频道合规治理接口' },
+      { type: '历史交互会话关联回溯', reason: '近期参与互动的群聊或私聊会话被纳入他人批量投诉工单的上下文核验范围，系统自动建立被动关联记录', channel: '腾讯QQ安全中心通道' }
+    ]
   }
 }
 
@@ -112,6 +130,11 @@ function makeMaskedReporter(platform) {
     if (mode === 0) return `wxid_${randChars(ALNUM, 1)}${stars}${randChars(ALNUM, 2)}`
     if (mode === 1) return `${randChars(LOWER, 2)}_${stars}${randChars(DIGITS, 2)}`
     return `${randChars(LOWER, 2)}${randChars(DIGITS, 1)}${stars}${randChars(ALNUM, 2)}`
+  }
+  if (platform === 'qq') {
+    if (mode === 0) return `${randChars('123456789', 1)}${stars}${randChars(DIGITS, 2)}`
+    if (mode === 1) return `qq_${randChars('123456789', 1)}${stars}${randChars(DIGITS, 2)}`
+    return `${randChars('123456789', 1)}${randChars(DIGITS, 1)}${stars}${randChars(DIGITS, 1)}`
   }
   if (platform === 'douyin') {
     if (mode === 0) return `dy${randChars(ALNUM, 1)}${stars}${randChars(DIGITS, 2)}`

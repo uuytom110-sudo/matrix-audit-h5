@@ -11,6 +11,17 @@ export const platforms = [
     icon: 'M4 5h16v11H10l-4 4v-4H4z'
   },
   {
+    key: 'qq',
+    name: 'QQ',
+    title: 'QQ查举报',
+    subtitle: 'QQ平台内置官方监控中心',
+    accountLabel: 'QQ号',
+    brand: '0 153 255',
+    accent: '0 153 255',
+    hint: '请输入 5–11 位 QQ 号',
+    icon: 'M12 3a5.5 5.5 0 0 1 5.5 5.5v3l2 3.2h-2.1a5.5 5.5 0 0 1-10.8 0H4.5l2-3.2v-3A5.5 5.5 0 0 1 12 3zm-2.8 15.5L7.5 20h3.5m2 0h3.5l-1.7-1.5'
+  },
+  {
     key: 'douyin',
     name: '抖音',
     title: '抖音查举报',

@@ -16,7 +16,7 @@
 │   │   └── genTokens.js       # CLI 批量生成卡密脚本（写入 SQLite 并导出 tokens.txt）
 │   ├── app.js                 # Express 核心路由、防抓包加解密网关、后台 API 与静态托管
 │   ├── index.js               # 服务启动入口
-│   ├── mockEngine.js          # 多平台（微信/抖音/快手/小红书）0–10 条随机抖动与强遮挡数据引擎
+│   ├── mockEngine.js          # 多平台（微信/QQ/抖音/快手/小红书）0–10 条随机抖动与强遮挡数据引擎
 │   ├── payloadCrypto.js       # ECDH P-256 + HKDF-SHA256 + AES-256-GCM 双向信封加密模块
 │   ├── rateLimiter.js         # IP / 账号 / 接口三层限流与阶梯退避锁定
 │   ├── requestSigning.js      # HMAC-SHA256 签名 + 60s 时间窗 + 原子 Nonce 防重放
