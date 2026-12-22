@@ -10,6 +10,7 @@ import { makeTokenService } from './tokenService.js'
 import { makeRequestSigning } from './requestSigning.js'
 import { makeRateLimiter, limits } from './rateLimiter.js'
 import { makeRiskControl } from './riskControl.js'
+import { makePayloadCrypto } from './payloadCrypto.js'
 import { generateReportRecords } from './mockEngine.js'
 import { rules, checkAccount } from '../src/rules.js'
 
@@ -30,33 +31,85 @@ function parseCookies(cookieHeader = '') {
   return out
 }
 
-function safePasswordEqual(input, expected) {
+function safeEqualString(input, expected) {
   if (!expected) return false
   const h1 = crypto.createHash('sha256').update(String(input || '')).digest()
   const h2 = crypto.createHash('sha256').update(String(expected)).digest()
   return crypto.timingSafeEqual(h1, h2)
 }
 
-export function createApp({ store = defaultStore, signingKey, kid, adminPassword, customLimits } = {}) {
-  const key = signingKey || process.env.SIGN_SECRET || process.env.JWT_KEY || crypto.randomBytes(32).toString('hex')
+function deriveSubKey(baseSecret, contextInfo) {
+  return Buffer.from(
+    crypto.hkdfSync('sha256', Buffer.from(String(baseSecret), 'utf8'), Buffer.alloc(0), Buffer.from(contextInfo, 'utf8'), 32)
+  ).toString('hex')
+}
+
+function sanitizeIp(raw) {
+  if (!raw || typeof raw !== 'string') return ''
+  const first = raw.split(',')[0].trim()
+  if (/^[0-9a-fA-F:.]{3,45}$/.test(first)) return first
+  return ''
+}
+
+export function createApp({
+  store = defaultStore,
+  signingKey,
+  adminSigningKey,
+  kid,
+  adminPassword,
+  originSecret,
+  enforceEncrypted,
+  customLimits
+} = {}) {
+  const baseSecret = signingKey || process.env.SIGN_SECRET || process.env.JWT_KEY || crypto.randomBytes(32).toString('hex')
+  // 密钥加密学隔离：即便未单独配置 ADMIN_SIGN_SECRET，也通过 HKDF 派生出互不相通的用户密钥与管理员密钥
+  const userJwtKey = deriveSubKey(baseSecret, 'matrix-user-jwt-v1')
+  const adminJwtKey = adminSigningKey || (process.env.ADMIN_SIGN_SECRET
+    ? deriveSubKey(process.env.ADMIN_SIGN_SECRET, 'matrix-admin-jwt-v1')
+    : deriveSubKey(baseSecret, 'matrix-admin-jwt-v1'))
+
   const keyId = kid || process.env.JWT_KID || 'v1'
   const maxSessions = Number(process.env.MAX_SESSIONS) || 3
   const rateLimits = customLimits || limits
   const auditFile = process.env.AUDIT_FILE || path.join(__dirname, 'data', 'audit.log')
   const getAdminPass = () => adminPassword ?? process.env.ADMIN_PASSWORD ?? ''
+  const getOriginSecret = () => originSecret ?? process.env.ORIGIN_SECRET ?? ''
+  const requireEncrypted = enforceEncrypted ?? (process.env.ENFORCE_ENCRYPTED_PAYLOAD !== 'false')
 
   const alert = e => console.warn('[ALERT]', JSON.stringify(e))
   const fail = (res, status, error, extra = {}) => res.status(status).json({ error, ...extra })
 
-  const tokens = makeTokenService({ db: store.db, signingKey: key, kid: keyId })
+  const tokens = makeTokenService({ db: store.db, signingKey: userJwtKey, kid: keyId })
   const signing = makeRequestSigning({ redis: store.redis })
-  const limiter = makeRateLimiter({ redis: store.redis })
+  const limiter = makeRateLimiter({ redis: store.redis, resolveIp: req => req.clientIp || req.ip || 'unknown' })
   const risk = makeRiskControl({ redis: store.redis, db: store.db, alert })
+  const payloadCrypto = makePayloadCrypto({ store })
 
   const app = express()
-  if (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1') {
-    app.set('trust proxy', 1)
+  const trustHops = Number(process.env.TRUST_PROXY_HOPS)
+  if (Number.isInteger(trustHops) && trustHops >= 1) {
+    app.set('trust proxy', trustHops)
+  } else if (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1') {
+    // 默认适配 Cloudflare Worker -> 容器网关 -> Express 两跳代理
+    app.set('trust proxy', 2)
   }
+
+  // 1. 源站防直连绕过与可信客户端 IP 解析
+  app.use((req, res, next) => {
+    const expectedOriginSecret = getOriginSecret()
+    const gotOriginSecret = req.get('x-origin-secret') || ''
+    const originVerified = expectedOriginSecret ? safeEqualString(gotOriginSecret, expectedOriginSecret) : false
+
+    // 若配置了 ORIGIN_SECRET，除容器内部健康检查 /api/health 外，拒绝所有未经过边缘 Worker 的源站直连请求
+    if (expectedOriginSecret && req.path !== '/api/health' && !originVerified) {
+      return fail(res, 403, 'ORIGIN_FORBIDDEN')
+    }
+
+    // 仅在边缘密文头校验通过时优先信任边缘透传的真实客户端 IP，防止客户端伪造 X-Forwarded-For 绕过限流/锁定
+    const edgeIp = originVerified ? sanitizeIp(req.get('x-client-ip') || req.get('cf-connecting-ip')) : ''
+    req.clientIp = edgeIp || sanitizeIp(req.ip) || 'unknown'
+    next()
+  })
 
   app.use(express.json({
     limit: '16kb',
@@ -65,11 +118,31 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     }
   }))
 
-  // 基础安全响应头
+  // 2. 全量防御性响应头 (HSTS / CSP / Frame / MIME / Permissions / COOP / CORP)
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('X-Frame-Options', 'DENY')
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+
+    const isHttps = req.secure || (req.get('x-forwarded-proto') || '').includes('https')
+    if (isHttps || process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    }
+
+    // 业务与后台 API 禁止任何中间缓存
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+      res.setHeader('Pragma', 'no-cache')
+    } else if (!req.path.startsWith('/admin')) {
+      // 前端 H5 严格 CSP（生产构建无内联脚本）
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+      )
+    }
     next()
   })
 
@@ -83,15 +156,43 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     next()
   }
 
-  function requireAdmin(req, res, next) {
+  // 后台 CSRF 防护：要求自定义请求头 X-Admin-Action: 1 且（存在 Origin 时）必须同源
+  function requireAdminCsrf(req, res, next) {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
+    if (req.get('x-admin-action') !== '1') {
+      return fail(res, 403, 'CSRF_BLOCKED')
+    }
+    const origin = req.get('origin')
+    if (origin) {
+      let originHost = ''
+      try { originHost = new URL(origin).host } catch { return fail(res, 403, 'CSRF_BLOCKED') }
+      const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()
+      if (!originHost || !expectedHost || originHost !== expectedHost) {
+        return fail(res, 403, 'CSRF_BLOCKED')
+      }
+    }
+    next()
+  }
+
+  function extractAdminToken(req) {
     const authHeader = req.get('authorization') || ''
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
     const cookies = parseCookies(req.get('cookie'))
-    const rawToken = bearer || cookies.admin_session || ''
+    return bearer || cookies.admin_session || ''
+  }
+
+  function requireAdmin(req, res, next) {
+    const rawToken = extractAdminToken(req)
     if (!rawToken) return fail(res, 401, 'ADMIN_UNAUTHORIZED')
     try {
-      const payload = jwt.verify(rawToken, key, { algorithms: ['HS256'] })
-      if (payload?.role !== 'admin') return fail(res, 401, 'ADMIN_UNAUTHORIZED')
+      const payload = jwt.verify(rawToken, adminJwtKey, { algorithms: ['HS256'] })
+      if (payload?.role !== 'admin' || !payload?.jti) {
+        return fail(res, 401, 'ADMIN_UNAUTHORIZED')
+      }
+      // 校验服务端有状态会话（登出后立即失效）
+      if (!store.get(`admin:sess:${payload.jti}`)) {
+        return fail(res, 401, 'ADMIN_UNAUTHORIZED')
+      }
       req.admin = payload
       next()
     } catch {
@@ -99,28 +200,71 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     }
   }
 
+  // 解析握手加密信封（用于 /api/auth/login 与 /api/auth/refresh）
+  function unwrapHandshakeBody(req, res) {
+    const hid = (req.get('x-envelope-id') || '').trim()
+    const isEncrypted = Boolean(hid && req.body && typeof req.body.iv === 'string' && typeof req.body.e === 'string')
+    if (!isEncrypted) {
+      if (requireEncrypted) {
+        fail(res, 400, 'ENCRYPTION_REQUIRED')
+        return null
+      }
+      return { data: req.body || {}, keyBuf: null, aadBase: '' }
+    }
+    const keyBuf = payloadCrypto.getHandshakeKey(hid)
+    if (!keyBuf) {
+      fail(res, 401, 'HANDSHAKE_EXPIRED')
+      return null
+    }
+    const aadBase = `${req.method}\n${req.originalUrl}\n${hid}`
+    try {
+      const data = payloadCrypto.decryptJson(keyBuf, req.body, `REQ\n${aadBase}`)
+      return { data, keyBuf, aadBase }
+    } catch {
+      fail(res, 400, 'BAD_ENCRYPTED_PAYLOAD')
+      return null
+    }
+  }
+
+  function sendEnvelopeOrJson(res, payload, keyBuf, aadBase) {
+    if (!keyBuf) return res.json(payload)
+    return res.json(payloadCrypto.encryptJson(keyBuf, payload, `RES\n${aadBase}`))
+  }
+
   // 健康检查
   app.get('/api/health', (_, res) => {
     res.json({ ok: true, env: process.env.NODE_ENV || 'development', time: Date.now() })
   })
 
+  // ==================== 防抓包 ECDH 密钥协商接口 ====================
+  app.post('/api/auth/handshake', limiter.middleware({ perIp: rateLimits.handshake.perIp }), (req, res) => {
+    const result = payloadCrypto.createHandshake(req.body?.pub)
+    if (!result.ok) return fail(res, 400, result.reason)
+    res.json({ hid: result.hid, srvPub: result.srvPub, expiresIn: result.expiresIn })
+  })
+
   // ==================== 业务鉴权与查询接口 ====================
 
-  // 卡密登录/换取临时会话: 限流 -> 失败锁定检查 -> SQLite card_keys 校验 -> 并发会话控制 -> 签发短效令牌 + 会话签名密钥
+  // 卡密登录/换取临时会话（全程 AES-256-GCM 密文传输，抓包不可见卡密与 signingSecret）
   app.post('/api/auth/login', limiter.middleware({ perIp: rateLimits.login.perIp }), async (req, res) => {
-    const ipFailKey = `loginfail:${req.ip}`
+    const ipFailKey = `loginfail:${req.clientIp}`
     if (await limiter.isLocked(ipFailKey)) {
       return fail(res, 429, 'RATE_LIMITED')
     }
 
-    const authCode = String(req.body?.authCode || '').trim()
+    const unwrapped = unwrapHandshakeBody(req, res)
+    if (!unwrapped) return
+    const { data: bodyData, keyBuf, aadBase } = unwrapped
+
+    const authCode = String(bodyData?.authCode || '').trim()
     const lookup = store.db.findEmployeeByAuthCode(authCode)
     if (!lookup.ok) {
+      // 无论卡密不存在、耗尽或禁用，均计入 IP 失败退避，防止利用 403 不锁定来批量枚举有效卡密
+      const { lockoutSec } = await limiter.recordLoginFailure(ipFailKey)
+      if (lockoutSec > 0) res.set('Retry-After', String(lockoutSec))
       if (lookup.reason === 'TOKEN_EXHAUSTED' || lookup.reason === 'TOKEN_DISABLED' || lookup.reason === 'TOKEN_EXPIRED') {
         return fail(res, 403, lookup.reason)
       }
-      const { lockoutSec } = await limiter.recordLoginFailure(ipFailKey)
-      if (lockoutSec > 0) res.set('Retry-After', String(lockoutSec))
       return fail(res, 401, 'INVALID_CREDENTIALS')
     }
 
@@ -128,7 +272,7 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
 
     const { employee, card } = lookup
     const issued = tokens.issueTokens(employee.id, 'query', {
-      ip: req.ip,
+      ip: req.clientIp,
       userAgent: req.get('user-agent') || '',
       tokenCode: card.code
     })
@@ -137,22 +281,27 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     if (revoked > 0) {
       await alert({ type: 'SESSION_LIMIT', employeeId: employee.id, revoked })
     }
-    await risk.checkImpossibleTravel(employee.id, { ip: req.ip, geo: req.geo })
+    await risk.checkImpossibleTravel(employee.id, { ip: req.clientIp, geo: req.geo })
 
-    res.json({
+    sendEnvelopeOrJson(res, {
       accessToken: issued.accessToken,
       refreshToken: issued.refreshToken,
+      sessionId: issued.sessionId,
       expiresIn: issued.expiresIn,
       signingSecret: issued.signingSecret,
       remainingUses: Math.max(0, card.max_uses - card.used_count)
-    })
+    }, keyBuf, aadBase)
   })
 
-  // 刷新令牌: 限流 -> 一次性轮换 -> 复用则吊销整个家族
+  // 刷新令牌（支持 ECDH 信封加密，复用即吊销整条家族）
   app.post('/api/auth/refresh', limiter.middleware({ perIp: rateLimits.refresh.perIp }), async (req, res) => {
-    const refreshToken = String(req.body?.refreshToken || '')
+    const unwrapped = unwrapHandshakeBody(req, res)
+    if (!unwrapped) return
+    const { data: bodyData, keyBuf, aadBase } = unwrapped
+
+    const refreshToken = String(bodyData?.refreshToken || '')
     const result = await tokens.rotateRefreshToken(refreshToken, {
-      ip: req.ip,
+      ip: req.clientIp,
       userAgent: req.get('user-agent') || ''
     })
     if (!result.ok) {
@@ -161,22 +310,44 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
       }
       return fail(res, 401, 'SESSION_EXPIRED')
     }
-    res.json({
+    sendEnvelopeOrJson(res, {
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
+      sessionId: result.sessionId,
       expiresIn: result.expiresIn,
       signingSecret: result.signingSecret
-    })
+    }, keyBuf, aadBase)
   })
 
-  // 业务查询接口: 鉴权 -> 签名校验(防重放) -> 三层限流 -> 账号格式校验 -> 事务原子核销 -> 风控与审计 -> 多平台动态记录
+  // 业务查询接口: 鉴权 -> HMAC签名+Nonce防重放(签在密文包上) -> 三层限流 -> AES-256-GCM 解密 -> 事务扣次 -> 审计 -> 密文返回
   app.post(
     '/api/query/submit',
     requireAuth,
     signing.middleware({ resolveSecret: req => store.db.getSessionSecret(req.auth.sid) }),
     limiter.middleware(rateLimits.submitQuery),
     async (req, res) => {
-      const { platform, account } = req.body || {}
+      const ts = req.get('x-timestamp') || ''
+      const nonce = req.get('x-nonce') || ''
+      const isEncrypted = req.get('x-payload-enc') === 'aes-256-gcm' ||
+        Boolean(req.body && typeof req.body.iv === 'string' && typeof req.body.e === 'string')
+
+      let queryInput = req.body || {}
+      let sessionKeyBuf = null
+      const aadBase = `${req.method}\n${req.originalUrl}\n${ts}\n${nonce}`
+
+      if (isEncrypted) {
+        sessionKeyBuf = payloadCrypto.deriveSessionDataKey(req.session.signingSecret, req.auth.sid)
+        if (!sessionKeyBuf) return fail(res, 401, 'SESSION_EXPIRED')
+        try {
+          queryInput = payloadCrypto.decryptJson(sessionKeyBuf, req.body, `REQ\n${aadBase}`)
+        } catch {
+          return fail(res, 400, 'BAD_ENCRYPTED_PAYLOAD')
+        }
+      } else if (requireEncrypted) {
+        return fail(res, 400, 'ENCRYPTION_REQUIRED')
+      }
+
+      const { platform, account } = queryInput || {}
       if (!Object.hasOwn(rules, platform) || typeof account !== 'string' || checkAccount(platform, account, true)) {
         return fail(res, 400, 'BAD_ACCOUNT')
       }
@@ -199,7 +370,7 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
           tokenCode: cardCode,
           platform,
           account: cleanAccount,
-          ip: req.ip
+          ip: req.clientIp
         })
         if (auditFile) {
           fs.mkdirSync(path.dirname(path.resolve(auditFile)), { recursive: true })
@@ -213,7 +384,7 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
               platform,
               account: cleanAccount,
               remainingUses: consumed.remainingUses,
-              ip: req.ip
+              ip: req.clientIp
             }) + '\n'
           )
         }
@@ -222,7 +393,6 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
       }
 
       const anomaly = await risk.checkQueryVolumeAnomaly(employeeId)
-      res.set('X-Remaining-Uses', String(consumed.remainingUses))
 
       const records = generateReportRecords(platform, cleanAccount)
       const delayMs = process.env.NODE_ENV === 'test'
@@ -230,30 +400,31 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
         : (cleanAccount.toLowerCase().includes('timeout') ? 20000 : (anomaly.anomaly ? 1200 : 500))
 
       setTimeout(() => {
-        res.json({
+        const responseData = {
           taskId: crypto.randomUUID(),
           platform,
           account: cleanAccount,
           records,
           remainingUses: consumed.remainingUses
-        })
+        }
+        sendEnvelopeOrJson(res, responseData, sessionKeyBuf, aadBase)
       }, delayMs)
     }
   )
 
   // ==================== 网页管理后台接口 (/api/admin/*) ====================
 
-  app.post('/api/admin/login', limiter.middleware({ perIp: rateLimits.login.perIp }), async (req, res) => {
+  app.post('/api/admin/login', requireAdminCsrf, limiter.middleware({ perIp: rateLimits.login.perIp }), async (req, res) => {
     const adminPass = getAdminPass()
     if (!adminPass) {
       return fail(res, 503, 'ADMIN_NOT_CONFIGURED')
     }
-    const failKey = `adminfail:${req.ip}`
+    const failKey = `adminfail:${req.clientIp}`
     if (await limiter.isLocked(failKey)) {
       return fail(res, 429, 'RATE_LIMITED')
     }
     const password = String(req.body?.password || '')
-    if (!safePasswordEqual(password, adminPass)) {
+    if (!safeEqualString(password, adminPass)) {
       const { lockoutSec } = await limiter.recordLoginFailure(failKey)
       if (lockoutSec > 0) res.set('Retry-After', String(lockoutSec))
       return fail(res, 401, 'INVALID_ADMIN_PASSWORD')
@@ -261,21 +432,32 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     await limiter.clearLoginFailures(failKey)
 
     const ttlSec = 12 * 3600
-    const token = jwt.sign({ role: 'admin', jti: crypto.randomUUID() }, key, {
+    const jti = crypto.randomUUID()
+    // 写入服务端有状态会话（支持服务端即时吊销）
+    store.set(`admin:sess:${jti}`, { ip: req.clientIp, at: Date.now() }, ttlSec)
+
+    const token = jwt.sign({ role: 'admin', jti }, adminJwtKey, {
       expiresIn: ttlSec,
       algorithm: 'HS256',
-      keyid: keyId
+      keyid: `${keyId}-admin`
     })
-    const isSecure = req.secure || req.get('x-forwarded-proto') === 'https'
+    const isSecure = req.secure || (req.get('x-forwarded-proto') || '').includes('https')
     res.setHeader(
       'Set-Cookie',
-      `admin_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${ttlSec}${isSecure ? '; Secure' : ''}`
+      `admin_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttlSec}${isSecure ? '; Secure' : ''}`
     )
     res.json({ ok: true, token, expiresIn: ttlSec })
   })
 
-  app.post('/api/admin/logout', (_, res) => {
-    res.setHeader('Set-Cookie', 'admin_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')
+  app.post('/api/admin/logout', requireAdminCsrf, (req, res) => {
+    const rawToken = extractAdminToken(req)
+    if (rawToken) {
+      try {
+        const payload = jwt.verify(rawToken, adminJwtKey, { algorithms: ['HS256'] })
+        if (payload?.jti) store.del(`admin:sess:${payload.jti}`)
+      } catch {}
+    }
+    res.setHeader('Set-Cookie', 'admin_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
     res.json({ ok: true })
   })
 
@@ -290,7 +472,7 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     res.json(data)
   })
 
-  app.post('/api/admin/cards/generate', requireAdmin, (req, res) => {
+  app.post('/api/admin/cards/generate', requireAdminCsrf, requireAdmin, (req, res) => {
     const count = Math.min(200, Math.max(1, Math.floor(Number(req.body?.count) || 10)))
     const maxUses = Math.min(10000, Math.max(1, Math.floor(Number(req.body?.maxUses) || 5)))
     const days = Math.min(3650, Math.max(0, Number(req.body?.days ?? 30)))
@@ -299,7 +481,7 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     res.status(201).json({ ok: true, count: created.length, items: created })
   })
 
-  app.patch('/api/admin/cards/:id', requireAdmin, (req, res) => {
+  app.patch('/api/admin/cards/:id', requireAdminCsrf, requireAdmin, (req, res) => {
     const status = String(req.body?.status || '').toUpperCase()
     if (!['ACTIVE', 'DISABLED'].includes(status)) {
       return fail(res, 400, 'INVALID_STATUS')
@@ -309,22 +491,28 @@ export function createApp({ store = defaultStore, signingKey, kid, adminPassword
     res.json({ ok: true, item: updated })
   })
 
-  app.delete('/api/admin/cards/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/cards/:id', requireAdminCsrf, requireAdmin, (req, res) => {
     const deleted = store.db.deleteCardKey(req.params.id)
     if (!deleted) return fail(res, 404, 'CARD_NOT_FOUND')
     res.json({ ok: true })
   })
 
-  // API 404 兜底（避免返回 HTML）
+  // API 404 兜底
   app.use('/api', (_, res) => fail(res, 404, 'NOT_FOUND'))
 
-  // ==================== 独立网页后台页面 (/admin) ====================
+  // ==================== 独立网页后台页面 (/admin，带动态 CSP Nonce) ====================
   app.get(['/admin', '/admin/{*splat}'], (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
-    if (fs.existsSync(ADMIN_HTML)) {
-      return res.sendFile(ADMIN_HTML)
+    if (!fs.existsSync(ADMIN_HTML)) {
+      return res.status(404).send('Admin UI not found')
     }
-    res.status(404).send('Admin UI not found')
+    const cspNonce = crypto.randomBytes(16).toString('base64')
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'self'; script-src 'self' 'nonce-${cspNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`
+    )
+    const html = fs.readFileSync(ADMIN_HTML, 'utf8').replace('__CSP_NONCE__', cspNonce)
+    res.type('html').send(html)
   })
 
   // ==================== 生产静态资源托管与 SPA 回退 ====================

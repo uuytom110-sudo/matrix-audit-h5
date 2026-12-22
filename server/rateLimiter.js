@@ -1,6 +1,6 @@
-// 三层限流: IP 级(防扫段) + 账号级(防单个授权码被盗后狂刷) + 接口级(查询接口比状态轮询贵得多)
-// 基于存储适配器 (SQLite kv_store 或 Redis) 实现固定窗口计数
-export function makeRateLimiter({ redis }) {
+// 三层限流: IP 级(防扫段) + 账号级(防单个卡密被盗后狂刷) + 接口级(查询接口高成本保护)
+// 基于存储适配器 (SQLite kv_store 或 Redis) 实现固定窗口计数，使用经过可信校验的 req.clientIp
+export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.ip || 'unknown' }) {
   async function hit(key, limit, windowSec) {
     const count = await redis.incr(key)
     if (count === 1) await redis.expire(key, windowSec)
@@ -9,7 +9,7 @@ export function makeRateLimiter({ redis }) {
 
   function middleware({ perIp, perAccount, perRoute }) {
     return async (req, res, next) => {
-      const ip = req.ip
+      const ip = resolveIp(req)
       const employeeId = req.auth?.sub
       const route = req.route?.path || req.path
 
@@ -30,10 +30,10 @@ export function makeRateLimiter({ redis }) {
     }
   }
 
-  // 登录失败专用: 阶梯退避锁定
+  // 登录与探测失败专用: 阶梯退避锁定（防暴力穷举与卡密状态枚举）
   async function recordLoginFailure(key) {
     const fails = await redis.incr(key)
-    await redis.expire(key, 3600)
+    if (fails === 1) await redis.expire(key, 3600)
     const lockoutSec = fails >= 10 ? 300 : fails >= 5 ? 30 : 0
     if (lockoutSec > 0) {
       await redis.set(`lock:${key}`, '1', 'EX', lockoutSec)
@@ -53,13 +53,15 @@ export function makeRateLimiter({ redis }) {
   return { middleware, recordLoginFailure, isLocked, clearLoginFailures }
 }
 
-// 默认限流配置（支持通过环境变量覆盖，便于生产调整和压测/冒烟测试）
 const envInt = (name, fallback) => {
   const v = Number(process.env[name])
   return Number.isFinite(v) && v > 0 ? Math.floor(v) : fallback
 }
 
 export const limits = {
+  handshake: {
+    perIp: { limit: envInt('RATE_HANDSHAKE_PER_IP', 30), windowSec: 60 }
+  },
   login: {
     perIp: { limit: envInt('RATE_LOGIN_PER_IP', 20), windowSec: 60 },
     perAccount: { limit: envInt('RATE_LOGIN_PER_ACCT', 10), windowSec: 60 }

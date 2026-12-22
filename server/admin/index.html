@@ -95,6 +95,7 @@
       height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600;
     }
     .actions { display: flex; gap: 6px; }
+    .empty-cell { text-align: center; color: #94a3b8; padding: 28px; }
     .err { color: var(--danger); font-size: 13px; margin-top: 10px; min-height: 18px; }
     .toast {
       position: fixed; right: 20px; bottom: 20px; background: #0f172a; color: #fff;
@@ -106,7 +107,6 @@
   </style>
 </head>
 <body>
-  <!-- 登录视图 -->
   <section id="loginView" class="login-wrap">
     <form id="loginForm" class="card login-card">
       <h1>卡密管理后台</h1>
@@ -118,7 +118,6 @@
     </form>
   </section>
 
-  <!-- 管理主视图 -->
   <main id="appView" class="container hidden">
     <div class="topbar">
       <div>
@@ -199,7 +198,7 @@
             </tr>
           </thead>
           <tbody id="cardsBody">
-            <tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:28px;">暂无数据</td></tr>
+            <tr><td colspan="7" class="empty-cell">暂无数据</td></tr>
           </tbody>
         </table>
       </div>
@@ -208,7 +207,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script>
+  <script nonce="__CSP_NONCE__">
     const $ = id => document.getElementById(id)
     let toastTimer
 
@@ -244,7 +243,11 @@
     async function api(url, opts = {}) {
       const res = await fetch(url, {
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Action': '1',
+          ...(opts.headers || {})
+        },
         ...opts
       })
       const data = await res.json().catch(() => ({}))
@@ -265,46 +268,113 @@
       $('appView').classList.remove('hidden')
     }
 
+    // 纯 DOM API 构建表格行（零字符串模板拼接，防存储型 XSS）
+    function renderEmptyRow(tbody, text) {
+      tbody.replaceChildren()
+      const tr = document.createElement('tr')
+      const td = document.createElement('td')
+      td.colSpan = 7
+      td.className = 'empty-cell'
+      td.textContent = text
+      tr.appendChild(td)
+      tbody.appendChild(tr)
+    }
+
+    function renderRows(tbody, items) {
+      tbody.replaceChildren()
+      const frag = document.createDocumentFragment()
+      for (const c of items) {
+        const isDisabled = c.status === 'DISABLED'
+        const toggleLabel = isDisabled ? '启用' : '禁用'
+        const nextStatus = isDisabled ? 'ACTIVE' : 'DISABLED'
+        const expired = Boolean(c.expires_at && c.expires_at <= Date.now())
+        const safeStatus = ['ACTIVE', 'EXHAUSTED', 'DISABLED'].includes(c.status) ? c.status : 'DISABLED'
+
+        const tr = document.createElement('tr')
+
+        const tdId = document.createElement('td')
+        tdId.className = 'mono'
+        tdId.textContent = `#${c.id}`
+        tr.appendChild(tdId)
+
+        const tdCode = document.createElement('td')
+        const btnCopy = document.createElement('button')
+        btnCopy.type = 'button'
+        btnCopy.className = 'code-btn mono'
+        btnCopy.dataset.copy = String(c.code || '')
+        btnCopy.textContent = String(c.code || '')
+        tdCode.appendChild(btnCopy)
+        tr.appendChild(tdCode)
+
+        const tdUsage = document.createElement('td')
+        tdUsage.className = 'mono'
+        tdUsage.textContent = `${c.used_count} / ${c.max_uses}`
+        tr.appendChild(tdUsage)
+
+        const tdStatus = document.createElement('td')
+        const badge = document.createElement('span')
+        badge.className = `badge b-${safeStatus}`
+        badge.textContent = `${safeStatus}${expired ? ' · 已过期' : ''}`
+        tdStatus.appendChild(badge)
+        tr.appendChild(tdStatus)
+
+        const tdExp = document.createElement('td')
+        tdExp.className = 'mono'
+        tdExp.textContent = fmtTime(c.expires_at)
+        tr.appendChild(tdExp)
+
+        const tdCreated = document.createElement('td')
+        tdCreated.className = 'mono'
+        tdCreated.textContent = fmtTime(c.created_at)
+        tr.appendChild(tdCreated)
+
+        const tdAct = document.createElement('td')
+        const actWrap = document.createElement('div')
+        actWrap.className = 'actions'
+
+        const btnToggle = document.createElement('button')
+        btnToggle.type = 'button'
+        btnToggle.className = 'btn-ghost btn-sm'
+        btnToggle.dataset.toggle = String(c.id)
+        btnToggle.dataset.next = nextStatus
+        btnToggle.textContent = toggleLabel
+
+        const btnDel = document.createElement('button')
+        btnDel.type = 'button'
+        btnDel.className = 'btn-danger btn-sm'
+        btnDel.dataset.del = String(c.id)
+        btnDel.dataset.code = String(c.code || '')
+        btnDel.textContent = '删除'
+
+        actWrap.append(btnToggle, btnDel)
+        tdAct.appendChild(actWrap)
+        tr.appendChild(tdAct)
+
+        frag.appendChild(tr)
+      }
+      tbody.appendChild(frag)
+    }
+
     async function loadCards() {
       const params = new URLSearchParams()
       if ($('statusFilter').value) params.set('status', $('statusFilter').value)
       if ($('searchInput').value.trim()) params.set('search', $('searchInput').value.trim())
       const data = await api('/api/admin/cards?' + params.toString())
       const st = data.stats || {}
-      $('stTotal').textContent = st.total || 0
-      $('stActive').textContent = st.active || 0
-      $('stExhausted').textContent = st.exhausted || 0
-      $('stDisabled').textContent = st.disabled || 0
-      $('stUsed').textContent = st.totalUsed || 0
+      $('stTotal').textContent = String(st.total || 0)
+      $('stActive').textContent = String(st.active || 0)
+      $('stExhausted').textContent = String(st.exhausted || 0)
+      $('stDisabled').textContent = String(st.disabled || 0)
+      $('stUsed').textContent = String(st.totalUsed || 0)
 
       const items = data.items || []
       $('listCount').textContent = `当前显示 ${items.length} 条`
       const tbody = $('cardsBody')
       if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:28px;">没有匹配的卡密</td></tr>'
+        renderEmptyRow(tbody, '没有匹配的卡密')
         return
       }
-      tbody.innerHTML = items.map(c => {
-        const isDisabled = c.status === 'DISABLED'
-        const toggleLabel = isDisabled ? '启用' : '禁用'
-        const nextStatus = isDisabled ? 'ACTIVE' : 'DISABLED'
-        const expired = c.expires_at && c.expires_at <= Date.now()
-        return `
-          <tr>
-            <td class="mono">#${c.id}</td>
-            <td><button type="button" class="code-btn mono" data-copy="${c.code}">${c.code}</button></td>
-            <td class="mono">${c.used_count} / ${c.max_uses}</td>
-            <td><span class="badge b-${c.status}">${c.status}${expired ? ' · 已过期' : ''}</span></td>
-            <td class="mono">${fmtTime(c.expires_at)}</td>
-            <td class="mono">${fmtTime(c.created_at)}</td>
-            <td>
-              <div class="actions">
-                <button type="button" class="btn-ghost btn-sm" data-toggle="${c.id}" data-next="${nextStatus}">${toggleLabel}</button>
-                <button type="button" class="btn-danger btn-sm" data-del="${c.id}" data-code="${c.code}">删除</button>
-              </div>
-            </td>
-          </tr>`
-      }).join('')
+      renderRows(tbody, items)
     }
 
     $('loginForm').addEventListener('submit', async e => {
@@ -324,7 +394,8 @@
         const map = {
           INVALID_ADMIN_PASSWORD: '管理员密码错误',
           ADMIN_NOT_CONFIGURED: '服务端未配置 ADMIN_PASSWORD 环境变量',
-          RATE_LIMITED: '尝试次数过多，请稍后再试'
+          RATE_LIMITED: '尝试次数过多，请稍后再试',
+          CSRF_BLOCKED: '安全校验失败，请刷新页面重试'
         }
         $('loginErr').textContent = map[err.message] || '登录失败：' + err.message
       } finally {
