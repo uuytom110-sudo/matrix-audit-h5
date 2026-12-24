@@ -6,9 +6,9 @@ import {
   nativeJsonStringify,
   nativeJsonParse
 } from '../utils/antiDebug.js'
+import { solvePowStamp } from '../utils/powSolver.js'
 
-let handshake = null // { hid, key: CryptoKey(non-extractable), expiresAt }
-let session = null   // { accessToken, refreshToken, sessionId, signingSecret, dataKey: CryptoKey(non-extractable), authCode, expiresAt }
+let session = null // 只放内存，刷新页面即失效
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -25,6 +25,7 @@ const messages = {
   ORIGIN_FORBIDDEN: '访问来源受限，请通过官方域名访问',
   ENCRYPTION_REQUIRED: '安全加密通道未就绪，请刷新页面重试',
   HANDSHAKE_EXPIRED: '安全通道已过期，正在重新建立连接',
+  POW_INVALID: '安全算力校验未通过，请刷新页面重试',
   BAD_ENCRYPTED_PAYLOAD: '加密数据包校验失败，请刷新页面重试',
   BAD_HANDSHAKE: '安全密钥协商失败，请使用现代 HTTPS 浏览器访问',
   MISSING_SIGNATURE: '请求签名缺失，请刷新页面后重试',
@@ -98,7 +99,6 @@ async function rawPost(path, bodyStr, signal, headers = {}) {
   return data
 }
 
-// AES-256-GCM 密封与解封（密钥全程 non-extractable，绑定请求上下文 AAD）
 async function sealEnvelope(aesKey, obj, aadText) {
   const iv = new Uint8Array(12)
   nativeCrypto.getRandomValues(iv)
@@ -131,11 +131,9 @@ async function openEnvelope(aesKey, envelope, aadText) {
   }
 }
 
-// 1. 建立 ECDH P-256 临时密钥协商通道（防抓包明文泄露登录卡密与 signingSecret）
-async function ensureHandshake(signal) {
+// 每次认证请求独立建立一次性 ECDH P-256 握手并求解 SHA-256 算力戳（服务端阅后即焚，禁止复用握手密钥）
+async function createOneTimeHandshake(signal) {
   assertWebCrypto()
-  if (handshake && Date.now() < handshake.expiresAt) return handshake
-
   const kp = await nativeSubtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])
   const clientPubBytes = new Uint8Array(await nativeSubtle.exportKey('raw', kp.publicKey))
   const res = await rawPost('/api/auth/handshake', nativeJsonStringify({ pub: toBase64Url(clientPubBytes) }), signal)
@@ -160,12 +158,8 @@ async function ensureHandshake(signal) {
     ['encrypt', 'decrypt']
   )
 
-  handshake = {
-    hid: res.hid,
-    key,
-    expiresAt: Date.now() + Math.max(30, (res.expiresIn || 900) - 60) * 1000
-  }
-  return handshake
+  const powNonce = await solvePowStamp(res.powSalt || '', res.hid, Number(res.powBits) || 0, signal)
+  return { hid: res.hid, key, powNonce }
 }
 
 async function deriveSessionKeys(signingSecret, sessionId) {
@@ -206,11 +200,12 @@ function makeNonce() {
 }
 
 async function handshakePost(path, payloadObj, signal) {
-  const hs = await ensureHandshake(signal)
+  const hs = await createOneTimeHandshake(signal)
   const aadBase = `POST\n${path}\n${hs.hid}`
   const sealedReq = await sealEnvelope(hs.key, payloadObj, `REQ\n${aadBase}`)
   const rawRes = await rawPost(path, nativeJsonStringify(sealedReq), signal, {
-    'X-Envelope-Id': hs.hid
+    'X-Envelope-Id': hs.hid,
+    'X-PoW-Nonce': hs.powNonce
   })
   return openEnvelope(hs.key, rawRes, `RES\n${aadBase}`)
 }
@@ -234,23 +229,11 @@ async function ensureSession(authCode, signal) {
       return
     } catch (e) {
       if (signal?.aborted) throw e
-      if (e.code === 'HANDSHAKE_EXPIRED') handshake = null
       session = null
     }
   }
 
-  let r
-  try {
-    r = await handshakePost('/api/auth/login', { authCode }, signal)
-  } catch (e) {
-    if (e.code === 'HANDSHAKE_EXPIRED') {
-      handshake = null
-      r = await handshakePost('/api/auth/login', { authCode }, signal)
-    } else {
-      throw e
-    }
-  }
-
+  const r = await handshakePost('/api/auth/login', { authCode }, signal)
   const keys = await deriveSessionKeys(r.signingSecret, r.sessionId)
   session = {
     ...r,
@@ -267,7 +250,6 @@ export async function serverRequest({ platform, authCode, account }, signal, ret
   const nonce = makeNonce()
   const aadBase = `POST\n${path}\n${ts}\n${nonce}`
 
-  // 先将业务请求体加密为密文信封，再对整包密文进行 HMAC 签名
   const sealedBody = await sealEnvelope(session.dataKey, { platform, account }, `REQ\n${aadBase}`)
   const bodyStr = nativeJsonStringify(sealedBody)
   const signature = await signHmac(session.hmacKey, ['POST', path, bodyStr, ts, nonce].join('\n'))
@@ -283,7 +265,6 @@ export async function serverRequest({ platform, authCode, account }, signal, ret
     return await openEnvelope(session.dataKey, encryptedRes, `RES\n${aadBase}`)
   } catch (e) {
     if (!RETRYABLE_CODES.has(e.code) || retried) throw e
-    if (e.code === 'HANDSHAKE_EXPIRED') handshake = null
     session = null
     return serverRequest({ platform, authCode, account }, signal, true)
   }

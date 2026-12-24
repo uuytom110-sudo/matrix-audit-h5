@@ -138,6 +138,19 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     return true
   }
 
+  const kvTakeTx = sqlite.transaction((key) => {
+    const row = stmtKvGet.get(key)
+    if (!row) return undefined
+    stmtKvDel.run(key)
+    if (row.expires_at <= Date.now()) return undefined
+    try { return JSON.parse(row.value) } catch { return row.value }
+  })
+
+  function take(key) {
+    maybePrune()
+    return kvTakeTx(key)
+  }
+
   function del(key) {
     stmtKvDel.run(key)
     return true
@@ -268,8 +281,8 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     for (let i = 0; i < count; i++) {
       let code
       for (let attempt = 0; attempt < 10; attempt++) {
-        const rand = crypto.randomBytes(6).toString('hex').toUpperCase()
-        code = `${cleanPrefix}-${rand.slice(0, 4)}-${rand.slice(4, 8)}-${rand.slice(8, 12)}`
+        const rand = crypto.randomBytes(10).toString('hex').toUpperCase()
+        code = `${cleanPrefix}-${rand.slice(0, 4)}-${rand.slice(4, 8)}-${rand.slice(8, 12)}-${rand.slice(12, 16)}-${rand.slice(16, 20)}`
         if (!stmtFindCard.get(code)) break
       }
       const info = stmtInsertCard.run(code, maxUses, expiresAt, now)
@@ -475,7 +488,7 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     sqlite.close()
   }
 
-  return { sqlite, redis, db, get, set, del, incr, expire, close, dbPath }
+  return { sqlite, redis, db, get, set, take, del, incr, expire, close, dbPath }
 }
 
 function mapSession(row) {
@@ -499,6 +512,7 @@ function mapSession(row) {
 export const defaultStore = createStore()
 export const get = defaultStore.get
 export const set = defaultStore.set
+export const take = defaultStore.take
 export const del = defaultStore.del
 export const incr = defaultStore.incr
 export const expire = defaultStore.expire

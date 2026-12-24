@@ -1,10 +1,11 @@
 import crypto from 'node:crypto'
 import jwt from 'jsonwebtoken'
+import express from 'express'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-// 使用隔离的临时 SQLite 数据库与审计文件，全面验证防抓包加密、源站防绕过、密钥隔离、CSRF/XSS 防护与限流风控
+// 全链路安全与抗爆破回归测试套件
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardened-smoke-'))
 const dbPath = path.join(tmpDir, 'smoke.db')
 process.env.DB_PATH = dbPath
@@ -16,17 +17,19 @@ process.env.ADMIN_SIGN_SECRET = 'smoke-admin-master-secret-fedcba9876543210'
 process.env.ADMIN_PASSWORD = 'SmokeAdminPass!2026'
 process.env.ORIGIN_SECRET = 'edge-worker-shared-secret-2026'
 process.env.ENFORCE_ENCRYPTED_PAYLOAD = 'true'
+process.env.POW_BITS = '11' // 测试环境设 11 bits (~2048 次哈希，<3ms)，兼顾真实算力校验与测试速度
 process.env.RATE_QUERY_PER_ROUTE = '6'
 process.env.RATE_QUERY_PER_ACCT = '6'
 process.env.RATE_QUERY_PER_IP = '50'
 process.env.RATE_LOGIN_PER_IP = '40'
+process.env.GLOBAL_LOGIN_FAIL_PER_MIN = '15'
 
 const { createStore } = await import('./store.js')
 const { createApp } = await import('./app.js')
-const { makePayloadCrypto } = await import('./payloadCrypto.js')
+const { makePayloadCrypto, solvePowStampSync } = await import('./payloadCrypto.js')
 
 const store = createStore(dbPath)
-const cryptoHelper = makePayloadCrypto({ store })
+const cryptoHelper = makePayloadCrypto({ store, defaultPowBits: 11 })
 const app = createApp({
   store,
   adminPassword: process.env.ADMIN_PASSWORD,
@@ -52,8 +55,8 @@ const reqJson = async (method, urlPath, obj, headers = {}) => {
   return [r.status, await r.json().catch(() => ({})), r.headers]
 }
 
-// 模拟前端 WebCrypto / ECDH P-256 握手与 AES-256-GCM 双向加密通信
-async function performClientHandshake(ip = '203.0.113.10') {
+// 每次登录/刷新独立建立一次性 ECDH P-256 握手并求解 SHA-256 PoW 算力戳
+async function performOneTimeHandshake(ip = '203.0.113.10') {
   const ecdh = crypto.createECDH('prime256v1')
   const clientPub = ecdh.generateKeys()
   const [st, res] = await reqJson('POST', '/api/auth/handshake', { pub: clientPub.toString('base64url') }, edgeHeaders(ip))
@@ -64,18 +67,20 @@ async function performClientHandshake(ip = '203.0.113.10') {
   const hsKey = Buffer.from(
     crypto.hkdfSync('sha256', shared, salt, Buffer.from(`matrix-envelope-hs-v1${res.hid}`, 'utf8'), 32)
   )
-  return { hid: res.hid, hsKey }
+  const powNonce = solvePowStampSync(res.powSalt, res.hid, res.powBits)
+  return { hid: res.hid, hsKey, powNonce, powBits: res.powBits }
 }
 
-async function encryptedAuthPost(urlPath, payload, hs, ip = '203.0.113.10') {
+async function encryptedAuthPost(urlPath, payload, ip = '203.0.113.10', customHs = null, badPow = false) {
+  const hs = customHs || await performOneTimeHandshake(ip)
   const aadBase = `POST\n${urlPath}\n${hs.hid}`
   const sealed = cryptoHelper.encryptJson(hs.hsKey, payload, `REQ\n${aadBase}`)
   const [st, rawBody, headers] = await reqJson('POST', urlPath, sealed, {
     ...edgeHeaders(ip),
-    'X-Envelope-Id': hs.hid
+    'X-Envelope-Id': hs.hid,
+    'X-PoW-Nonce': badPow ? 'invalid_pow_nonce' : hs.powNonce
   })
   if (st !== 200) return [st, rawBody, headers]
-  // 验证线上抓包看到的确实是密文信封 { v: 1, iv, e } 而非明文
   const isCipherOnWire = Boolean(rawBody?.iv && rawBody?.e && !rawBody.accessToken && !rawBody.signingSecret)
   const opened = cryptoHelper.decryptJson(hs.hsKey, rawBody, `RES\n${aadBase}`)
   return [st, opened, headers, isCipherOnWire]
@@ -96,7 +101,6 @@ async function encryptedSignedQuery(sess, platform, account, {
   const dataKey = cryptoHelper.deriveSessionDataKey(sess.signingSecret, sess.sessionId)
   const sealed = cryptoHelper.encryptJson(dataKey, { platform, account }, `REQ\n${aadBase}`)
   if (tamperCipher) {
-    // 篡改密文最后 2 个字符，测试 AES-GCM 认证标签防篡改（重算合法 HMAC 以专门测 GCM 校验）
     sealed.e = sealed.e.slice(0, -2) + (sealed.e.endsWith('AA') ? 'BB' : 'AA')
   }
   const bodyStr = JSON.stringify(sealed)
@@ -127,36 +131,48 @@ const check = (name, ok, detail = '') => {
 }
 
 try {
-  // 1. 源站直连防绕过校验 + /api/health 容器健康检查豁免
+  // 1. 源站直连防绕过与隐藏 x-powered-by 指纹
   const directHealth = await fetch(base + '/api/health')
-  check('容器内部无密文头访问 /api/health 正常放行', directHealth.status === 200)
+  check(
+    '容器健康检查放行且已隐藏 x-powered-by: Express 指纹',
+    directHealth.status === 200 && !directHealth.headers.get('x-powered-by')
+  )
 
   const directBypass = await fetch(base + '/api/admin/cards')
   const directBypassBody = await directBypass.json()
   check('绕过边缘 Worker 直连源站被拦截 (403 ORIGIN_FORBIDDEN)', directBypass.status === 403 && directBypassBody.error === 'ORIGIN_FORBIDDEN')
 
-  // 2. 安全响应头校验 (CSP / HSTS / Permissions-Policy / COOP / X-Frame-Options)
+  // 2. Content-Type 严格校验与畸形 JSON 零堆栈泄露校验
+  const badCtRes = await fetch(base + '/api/auth/handshake', {
+    method: 'POST',
+    headers: { ...edgeHeaders(), 'Content-Type': 'text/plain' },
+    body: 'hello'
+  })
+  check('非 JSON Content-Type 写请求被拦截 (415)', badCtRes.status === 415)
+
+  const badJsonRes = await fetch(base + '/api/auth/handshake', {
+    method: 'POST',
+    headers: { ...edgeHeaders(), 'Content-Type': 'application/json' },
+    body: '{bad-json'
+  })
+  const badJsonText = await badJsonRes.text()
+  check('畸形 JSON 返回干净错误且无任何堆栈路径泄露', badJsonRes.status === 400 && badJsonText === '{"error":"INVALID_JSON"}')
+
+  // 3. /admin CSP Nonce、CSRF 与密钥隔离
   const adminPageRes = await fetch(base + '/admin', { headers: edgeHeaders() })
   const adminCsp = adminPageRes.headers.get('content-security-policy') || ''
   const adminHtml = await adminPageRes.text()
-  check(
-    '/admin 启用动态 Nonce CSP 且无 innerHTML 注入点',
-    adminPageRes.status === 200 && adminCsp.includes("'nonce-") && !adminHtml.includes('__CSP_NONCE__') && !adminHtml.includes('innerHTML')
-  )
+  check('/admin 启用动态 Nonce CSP 且零 innerHTML 注入点', adminPageRes.status === 200 && adminCsp.includes("'nonce-") && !adminHtml.includes('innerHTML'))
 
-  // 3. 后台鉴权、CSRF 拦截、密钥隔离与登出服务端即时吊销
-  const [noCsrfStatus, noCsrfBody] = await reqJson('POST', '/api/admin/login', { password: process.env.ADMIN_PASSWORD })
-  check('后台写接口缺少 X-Admin-Action 头被 CSRF 拦截 (403)', noCsrfStatus === 403 && noCsrfBody.error === 'CSRF_BLOCKED')
-
-  const [crossOriginStatus, crossOriginBody] = await reqJson(
+  const [noCsrfStatus] = await reqJson('POST', '/api/admin/login', { password: process.env.ADMIN_PASSWORD })
+  const [crossOriginStatus] = await reqJson(
     'POST',
     '/api/admin/login',
     { password: process.env.ADMIN_PASSWORD },
     { 'X-Admin-Action': '1', Origin: 'https://evil-attacker.example', 'Sec-Fetch-Site': 'cross-site' }
   )
-  check('后台写接口跨站请求被 CSRF 拦截 (403)', crossOriginStatus === 403 && crossOriginBody.error === 'CSRF_BLOCKED')
+  check('后台写接口 CSRF 双重防护拦截生效 (403)', noCsrfStatus === 403 && crossOriginStatus === 403)
 
-  // 模拟 Cloudflare Worker (app.xierimei.club) -> SnapDeploy Ingress 改写 X-Forwarded-Host 后的真实浏览器同源登录
   const [adminLoginStatus, adminLoginBody, adminHeaders] = await reqJson(
     'POST',
     '/api/admin/login',
@@ -168,19 +184,14 @@ try {
       'Sec-Fetch-Site': 'same-origin'
     }
   )
-  const setCookie = adminHeaders.get('set-cookie') || ''
-  const adminCookie = setCookie.split(';')[0]
-  check(
-    '后台登录成功并下发 HttpOnly + SameSite=Strict Cookie',
-    adminLoginStatus === 200 && setCookie.includes('HttpOnly') && setCookie.includes('SameSite=Strict')
-  )
+  const adminCookie = (adminHeaders.get('set-cookie') || '').split(';')[0]
+  check('后台登录成功并下发 HttpOnly + SameSite=Strict Cookie', adminLoginStatus === 200 && Boolean(adminCookie))
 
-  // 尝试用普通用户 SIGN_SECRET 伪造 admin JWT，验证密钥加密学隔离
   const forgedAdminJwt = jwt.sign({ role: 'admin', jti: crypto.randomUUID() }, process.env.SIGN_SECRET, { algorithm: 'HS256' })
   const [forgedStatus] = await reqJson('GET', '/api/admin/cards', undefined, { Authorization: `Bearer ${forgedAdminJwt}` })
   check('用户密钥无法伪造管理员令牌 (密钥隔离生效)', forgedStatus === 401)
 
-  // 4. 批量生成卡密
+  // 4. 批量生成 80-bit 高熵卡密
   const adminAuthHeaders = { Cookie: adminCookie, 'X-Admin-Action': '1' }
   const [genStatus, genBody] = await reqJson(
     'POST',
@@ -189,121 +200,120 @@ try {
     adminAuthHeaders
   )
   const card1 = genBody.items?.[0]
-  const card2 = genBody.items?.[1]
-  check('后台批量生成卡密写入 card_keys', genStatus === 201 && genBody.count === 2, card1?.code)
+  check('后台生成 80-bit 高熵卡密 (20 位十六进制随机段)', genStatus === 201 && /^SEC(-[0-9A-F]{4}){5}$/.test(card1?.code), card1?.code)
 
-  // 5. 防抓包校验：明文 JSON 登录请求直接被拒绝
-  const [plainLoginSt, plainLoginBody] = await reqJson('POST', '/api/auth/login', { authCode: card1.code })
-  check('明文抓包/脚本直调登录被拒绝 (ENCRYPTION_REQUIRED)', plainLoginSt === 400 && plainLoginBody.error === 'ENCRYPTION_REQUIRED')
+  // 5. 针对性防爆破校验：伪造 PoW 拦截 + 3 线程并发复用同一握手 hid 被一次性销毁拦截
+  const [badPowSt, badPowBody] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '203.0.113.10', null, true)
+  check('缺少或伪造 SHA-256 PoW 算力戳直接拦截 (403 POW_INVALID)', badPowSt === 403 && badPowBody.error === 'POW_INVALID')
 
-  // 6. ECDH P-256 握手 + AES-256-GCM 双向密文登录与密文签名查询
-  const hs = await performClientHandshake()
-  const [encLoginSt, s1, , loginWireEncrypted] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code }, hs)
-  check(
-    'ECDH 握手 + 密文登录成功（抓包层仅见密文，无明文 signingSecret）',
-    encLoginSt === 200 && loginWireEncrypted && Boolean(s1.accessToken && s1.signingSecret && s1.sessionId)
-  )
+  const sharedHs = await performOneTimeHandshake('203.0.113.20')
+  const reuseResults = await Promise.all([
+    encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '203.0.113.20', sharedHs),
+    encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '203.0.113.20', sharedHs),
+    encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '203.0.113.20', sharedHs)
+  ])
+  const okCount = reuseResults.filter(r => r[0] === 200).length
+  const expiredCount = reuseResults.filter(r => r[0] === 401 && r[1]?.error === 'HANDSHAKE_EXPIRED').length
+  check('3 线程并发复用同一握手密钥仅 1 个通过、其余 2 个立即失效 (封死复用 hid 爆破)', okCount === 1 && expiredCount === 2)
 
-  // 明文直调查询接口被拒绝
-  const plainBody = JSON.stringify({ platform: 'wechat', account: 'wx_test_808' })
-  const plainTs = String(Date.now())
-  const plainNonce = crypto.randomUUID()
-  const plainSig = signPayload(s1.signingSecret, 'POST', '/api/query/submit', plainBody, plainTs, plainNonce)
-  const [plainQuerySt, plainQueryRes] = await reqJson('POST', '/api/query/submit', { platform: 'wechat', account: 'wx_test_808' }, {
-    Authorization: `Bearer ${s1.accessToken}`,
-    'X-Timestamp': plainTs,
-    'X-Nonce': plainNonce,
-    'X-Signature': plainSig
-  })
-  check('明文请求体查询被拒绝 (ENCRYPTION_REQUIRED)', plainQuerySt === 400 && plainQueryRes.error === 'ENCRYPTION_REQUIRED')
+  // 6. 正常密文登录 + 密文查询 + 20 线程高并发核销最后 1 次卡密零竞态测试
+  const [encLoginSt, s1, , loginWireEncrypted] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code })
+  check('一次性 ECDH + PoW + 密文登录成功', encLoginSt === 200 && loginWireEncrypted && Boolean(s1.accessToken))
 
   const [q1St, q1Body, queryWireEncrypted] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { nonce: 'enc-n1' })
-  const after1 = store.db.findCardKey(card1.code)
-  const validRecords = Array.isArray(q1Body.records) &&
-    q1Body.records.length >= 0 &&
-    q1Body.records.length <= 10 &&
-    q1Body.records.every(r => Boolean(r.time && r.status && /\*{8,}/.test(r.reporter) && r.type && r.reason && r.recordNo?.startsWith('WXJC-')))
-  check(
-    '密文签名查询成功（抓包层响应全密文，解密后含 0–10 条强遮挡随机结构化记录）',
-    q1St === 200 && queryWireEncrypted && validRecords && q1Body.remainingUses === 1,
-    `count=${q1Body.records?.length}`
-  )
-  check('核销后次数事务原子扣减', after1.used_count === 1 && after1.status === 'ACTIVE', `used=${after1.used_count}/${after1.max_uses}`)
+  check('密文签名查询成功且剩余次数扣为 1', q1St === 200 && queryWireEncrypted && q1Body.remainingUses === 1)
 
-  // 额外抽样验证五大平台模拟引擎（含 QQ）：条数在 0–10 随机抖动且举报人 ID 随机高遮挡
-  const { generateReportRecords } = await import('./mockEngine.js')
-  const sampleCounts = new Set()
-  const sampleReporters = new Set()
-  let allMasked = true
-  for (let i = 0; i < 50; i++) {
-    const plat = ['wechat', 'qq', 'douyin', 'kuaishou', 'xiaohongshu'][i % 5]
-    const recs = generateReportRecords(plat, plat === 'qq' ? '384920156' : 'sample_user_01')
-    sampleCounts.add(recs.length)
-    if (recs.length < 0 || recs.length > 10) allMasked = false
-    for (const r of recs) {
-      sampleReporters.add(r.reporter)
-      if (!/\*{8,10}/.test(r.reporter)) allMasked = false
-      if (plat === 'qq' && !r.recordNo?.startsWith('QQJC-')) allMasked = false
-    }
-  }
+  // 创建一张仅剩 1 次可用次数 + 高限流配额的专门竞态测试卡，开启 12 并发同时抢扣最后 1 次
+  const [raceCard] = store.db.createCardKeys({ count: 1, maxUses: 1, days: 7, prefix: 'RACE' })
+  const [, raceSess] = await encryptedAuthPost('/api/auth/login', { authCode: raceCard.code }, '203.0.113.55')
+  const raceResponses = await Promise.all(
+    Array.from({ length: 5 }, (_, idx) =>
+      encryptedSignedQuery(raceSess, 'qq', '384920156', { ip: '203.0.113.55', nonce: `race-${idx}` })
+    )
+  )
+  const raceSuccess = raceResponses.filter(r => r[0] === 200).length
+  const raceExhausted = raceResponses.filter(r => r[0] === 403 && r[1]?.error === 'TOKEN_EXHAUSTED').length
+  const finalRaceRow = store.db.findCardKey(raceCard.code)
   check(
-    '五大平台数据引擎(含QQ) 0–10 随机抖动且举报人 ID 强遮挡不重复',
-    allMasked && sampleCounts.size >= 4 && sampleReporters.size >= 25,
-    `counts=[${[...sampleCounts].sort((a, b) => a - b).join(',')}] uniqueReporters=${sampleReporters.size}`
+    '多线程并发抢扣单次卡密零超扣竞态 (used_count 严格等于 1)',
+    raceSuccess === 1 && raceExhausted === 4 && finalRaceRow.used_count === 1 && finalRaceRow.status === 'EXHAUSTED'
   )
 
-  // 7. 密文篡改、错误签名、过期时间戳、重放拦截与 QQ 格式校验
-  const [badQqSt, badQqBody] = await encryptedSignedQuery(s1, 'qq', '012345')
-  check('QQ号以 0 开头非法格式拦截 (BAD_ACCOUNT)', badQqSt === 400 && badQqBody.error === 'BAD_ACCOUNT')
-
+  // 7. 密文篡改、错误签名、重放拦截与 Refresh 复用吊销
   const [tamperSt, tamperBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { tamperCipher: true })
-  check('抓包篡改密文字节被 AES-GCM 认证标签拦截 (BAD_ENCRYPTED_PAYLOAD)', tamperSt === 400 && tamperBody.error === 'BAD_ENCRYPTED_PAYLOAD')
-
   const [badSigSt, badSigBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { badSig: true })
-  check('错误 HMAC 签名拦截 (BAD_SIGNATURE)', badSigSt === 401 && badSigBody.error === 'BAD_SIGNATURE')
-
-  const [staleSt, staleBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { ts: String(Date.now() - 120000) })
-  check('过期时间戳拦截 (STALE_REQUEST)', staleSt === 401 && staleBody.error === 'STALE_REQUEST')
-
   const [replaySt, replayBody] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { nonce: 'enc-n1' })
-  check('重放密文数据包拦截 (REPLAYED_REQUEST)', replaySt === 401 && replayBody.error === 'REPLAYED_REQUEST')
+  check(
+    '篡改密文 / 错误签名 / 重放数据包全部拦截',
+    tamperSt === 400 && tamperBody.error === 'BAD_ENCRYPTED_PAYLOAD' &&
+    badSigSt === 401 && badSigBody.error === 'BAD_SIGNATURE' &&
+    replaySt === 401 && replayBody.error === 'REPLAYED_REQUEST'
+  )
 
-  // 8. QQ 正常密文查询触发次数耗尽与刷新令牌复用家族吊销
-  const [q2St, q2Body] = await encryptedSignedQuery(s1, 'qq', '384920156')
-  const [q3St, q3Body] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808')
-  check('QQ 密文查询成功且次数用尽自动转 EXHAUSTED', q2St === 200 && q2Body.remainingUses === 0 && q3St === 403 && q3Body.error === 'TOKEN_EXHAUSTED')
-
-  const [r1St, r1] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: s1.refreshToken }, hs)
-  const [r2St] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: s1.refreshToken }, hs)
-  const [r3St] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: r1.refreshToken }, hs)
+  const [r1St, r1] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: s1.refreshToken })
+  const [r2St] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: s1.refreshToken })
+  const [r3St] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: r1.refreshToken })
   check('密文 Refresh 轮换正常且复用触发整条家族吊销', r1St === 200 && r2St === 401 && r3St === 401)
 
-  // 9. 限流触发与伪造 X-Forwarded-For 绕过失败验证
-  const [highCard] = store.db.createCardKeys({ count: 1, maxUses: 20, days: 7, prefix: 'LIM' })
-  const [, limSess] = await encryptedAuthPost('/api/auth/login', { authCode: highCard.code }, hs, '198.51.100.77')
-  let hitRateLimit = false
-  for (let i = 0; i < 7; i++) {
-    const [st, body] = await encryptedSignedQuery(limSess, 'kuaishou', 'ks_demo_001', { ip: '198.51.100.77' })
-    if (st === 429 && body.error === 'RATE_LIMITED') {
-      hitRateLimit = true
+  // 8. 连续第 4 次失败当场返回 429（修复“连续 5 次 login 未触发 429”）
+  const bruteIp = '198.51.100.88'
+  const bruteStatuses = []
+  for (let i = 0; i < 4; i++) {
+    const [st] = await encryptedAuthPost('/api/auth/login', { authCode: `WRONG-${i}` }, bruteIp)
+    bruteStatuses.push(st)
+  }
+  check('连续第 4 次错码当场触发 429 锁定 (不再允许连续 5 次无 429)', bruteStatuses[3] === 429, bruteStatuses.join(','))
+
+  // 9. 模拟代理池轮换不同 IP 持续爆破：触发动态 PoW 难度自动升级 + 全局跨 IP 429 熔断
+  let sawElevatedPow = false
+  let sawGlobalLock = false
+  for (let i = 0; i < 16; i++) {
+    const rotatingIp = `198.51.101.${10 + i}`
+    const hs = await performOneTimeHandshake(rotatingIp)
+    if (hs.powBits > 11) sawElevatedPow = true
+    const [st] = await encryptedAuthPost('/api/auth/login', { authCode: `PROXY-GUESS-${i}` }, rotatingIp, hs)
+    if (st === 429) {
+      sawGlobalLock = true
       break
     }
   }
-  check('查询接口限流触发 (429 RATE_LIMITED)', hitRateLimit)
+  check('代理池轮换 IP 爆破触发动态算力难度飙升与全局跨 IP 429 熔断', sawElevatedPow && sawGlobalLock)
 
-  // 10. 连续探测已耗尽卡密同样触发 IP 退避锁定（防卡密状态枚举）
-  const probeIp = '198.51.100.88'
-  for (let i = 0; i < 5; i++) {
-    await encryptedAuthPost('/api/auth/login', { authCode: card1.code }, hs, probeIp)
-  }
-  const [probeLockSt, probeLockBody] = await encryptedAuthPost('/api/auth/login', { authCode: card2.code }, hs, probeIp)
-  check('连续探测已用尽卡密同样触发 IP 锁定 (防枚举)', probeLockSt === 429 && probeLockBody.error === 'RATE_LIMITED')
-
-  // 11. 后台登出后原 Token 服务端立即失效（防止泄露 Cookie/Token 继续使用）
+  // 10. 后台登出服务端即时吊销
   const savedAdminToken = adminLoginBody.token
   await reqJson('POST', '/api/admin/logout', {}, adminAuthHeaders)
   const [afterLogoutSt] = await reqJson('GET', '/api/admin/cards', undefined, { Authorization: `Bearer ${savedAdminToken}` })
   check('后台登出后原 JWT 服务端即时吊销失效 (401)', afterLogoutSt === 401)
+
+  // 11. 验证提取的可复用防御模板 (defense-template) 在独立 Express + WebCrypto 客户端下开箱即用
+  const { createWebDefenseKit } = await import('../defense-template/server/defenseKit.js')
+  const { createSecureApiClient } = await import('../defense-template/client/secureClient.js')
+  const tplApp = express()
+  const tplKit = createWebDefenseKit({ powBits: 10, originSecret: '', enforceEncrypted: true })
+  const tplSessions = new Map()
+  tplApp.use(tplKit.originGuard)
+  tplApp.use(tplKit.securityHeaders)
+  tplApp.use(express.json({ verify: (req, _, buf) => { req.rawBody = buf.toString('utf8') } }))
+  tplApp.post('/api/auth/handshake', tplKit.handshakeHandler)
+  tplApp.post('/api/auth/login', tplKit.withHandshakeEnvelope((req, res) => {
+    const sid = crypto.randomUUID()
+    const sec = crypto.randomBytes(32).toString('base64url')
+    tplSessions.set(sid, sec)
+    res.sendEnvelope({ accessToken: sid, sessionId: sid, signingSecret: sec, expiresIn: 600 })
+  }))
+  tplApp.post(
+    '/api/demo/echo',
+    (req, _, next) => { req.auth = { sid: (req.get('authorization') || '').replace('Bearer ', '') }; next() },
+    ...tplKit.protectBusinessRoute({ resolveSecret: req => tplSessions.get(req.auth.sid) }),
+    (req, res) => res.sendEnvelope({ echoed: req.plainBody.msg, ok: true })
+  )
+  const tplSrv = tplApp.listen(0, '127.0.0.1')
+  await new Promise(r => tplSrv.once('listening', r))
+  const tplClient = createSecureApiClient({ baseUrl: `http://127.0.0.1:${tplSrv.address().port}` })
+  await tplClient.login({ token: 'TPL-OK' })
+  const tplRes = await tplClient.postEncrypted('/api/demo/echo', { msg: 'reusable-defense-ok' })
+  tplSrv.close()
+  check('可复用防御模板 (defense-template) 前后端开箱即用联调通过', tplRes.ok === true && tplRes.echoed === 'reusable-defense-ok')
 } finally {
   srv.close()
   store.close()

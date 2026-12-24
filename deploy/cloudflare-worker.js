@@ -1,11 +1,14 @@
-// Cloudflare Worker 边缘反向代理 + 休眠容器自动唤醒脚本
-// 用法：在 Cloudflare Workers 中粘贴本代码，将 SUBDOMAIN 替换为实际容器子域名，
-// 并在 Worker -> Domains 中绑定自定义域名（如 app.yourdomain.com）。
-// 若启用源站防直连保护，在 Worker Variables 和容器环境变量中同时配置相同的 ORIGIN_SECRET。
+// Cloudflare Worker 边缘防御 + 扫描路径边缘拦截 + 休眠容器自动唤醒脚本
+// 特点：
+// 1. 边缘路径与方法白名单：常见自动化扫描路径 (/.env, /.git, /wp-admin, *.php 等) 在边缘直接返回 404，不唤醒也不消耗后端容器资源。
+// 2. 注入真实客户端 IP (X-Client-IP) 与源站共享密钥 (X-Origin-Secret)。
 
 const SUBDOMAIN = 'REPLACE_WITH_YOUR_CONTAINER_SUBDOMAIN'
 const TARGET = `https://${SUBDOMAIN}.containers.snapdeploy.app`
 const WAKE_API = `https://snapdeploy.dev/api/public/wake/${SUBDOMAIN}`
+
+const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'])
+const BLOCKED_PATH_RE = /(\/\.(env|git|svn|htaccess|DS_Store)|\/(wp-admin|wp-login|phpmyadmin|cgi-bin|actuator|vendor)\b|\.(php|asp|aspx|jsp|sql|bak|zip|tar|gz)$)/i
 
 const WAKE_HTML = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8">
@@ -40,7 +43,16 @@ const WAKE_HTML = `<!doctype html>
 
 export default {
   async fetch(request, env, ctx) {
+    if (!ALLOWED_METHODS.has(request.method)) {
+      return new Response('Method Not Allowed', { status: 405 })
+    }
+
     const incomingUrl = new URL(request.url)
+    // 边缘直接拦截常见自动化扫描路径，避免唤醒后端容器
+    if (BLOCKED_PATH_RE.test(incomingUrl.pathname)) {
+      return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'public, max-age=300' } })
+    }
+
     const targetUrl = new URL(TARGET)
     const url = new URL(incomingUrl.pathname + incomingUrl.search, targetUrl)
 
