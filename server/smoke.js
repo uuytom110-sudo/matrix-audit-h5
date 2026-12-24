@@ -264,7 +264,7 @@ try {
   }
   check('连续第 4 次错码当场触发 429 锁定 (不再允许连续 5 次无 429)', bruteStatuses[3] === 429, bruteStatuses.join(','))
 
-  // 9. 模拟代理池轮换不同 IP 持续爆破：触发动态 PoW 难度自动升级 + 全局跨 IP 429 熔断
+  // 9. 模拟代理池轮换不同 IP 持续爆破：触发动态 PoW 难度自动升级 + 全局跨 IP 429 熔断（含握手层前置拦截）
   let sawElevatedPow = false
   let sawGlobalLock = false
   for (let i = 0; i < 16; i++) {
@@ -277,7 +277,15 @@ try {
       break
     }
   }
-  check('代理池轮换 IP 爆破触发动态算力难度飙升与全局跨 IP 429 熔断', sawElevatedPow && sawGlobalLock)
+  const [globalHsBlockSt] = await reqJson('POST', '/api/auth/handshake', { pub: 'AA' }, edgeHeaders('203.0.199.99'))
+  check(
+    '代理池轮换 IP 爆破触发动态算力难度飙升与全局跨网段 429 熔断',
+    sawElevatedPow && sawGlobalLock && globalHsBlockSt === 429
+  )
+  // 验证完毕后解除全局熔断锁，继续后续单点蜜罐与配额测试
+  await store.redis.del('glock:user_login')
+  await store.redis.del('gfail:user_login')
+  await store.redis.del('gwave:user_login')
 
   // 10. 后台登出服务端即时吊销
   const savedAdminToken = adminLoginBody.token
@@ -314,6 +322,96 @@ try {
   const tplRes = await tplClient.postEncrypted('/api/demo/echo', { msg: 'reusable-defense-ok' })
   tplSrv.close()
   check('可复用防御模板 (defense-template) 前后端开箱即用联调通过', tplRes.ok === true && tplRes.echoed === 'reusable-defense-ok')
+
+  // 12. 自动化脚本 UA (python-requests / HeadlessChrome) 与跨站 Sec-Fetch-Site 前置阻断
+  const [pyBotSt, pyBotBody] = await reqJson('POST', '/api/auth/handshake', { pub: 'test' }, {
+    ...edgeHeaders('198.51.102.10'),
+    'User-Agent': 'python-requests/2.31.0'
+  })
+  const [hlBotSt, hlBotBody] = await reqJson('POST', '/api/auth/handshake', { pub: 'test' }, {
+    ...edgeHeaders('198.51.102.11'),
+    'User-Agent': 'Mozilla/5.0 HeadlessChrome/124.0.0.0'
+  })
+  const [xSiteSt, xSiteBody] = await reqJson('POST', '/api/auth/handshake', { pub: 'test' }, {
+    ...edgeHeaders('198.51.102.12'),
+    'Sec-Fetch-Site': 'cross-site'
+  })
+  check(
+    '自动化爆破工具 UA 与跨站 Sec-Fetch-Site 写请求被前置拦截 (403)',
+    pyBotSt === 403 && pyBotBody.error === 'BOT_DETECTED' &&
+    hlBotSt === 403 && hlBotBody.error === 'BOT_DETECTED' &&
+    xSiteSt === 403 && xSiteBody.error === 'CSRF_BLOCKED'
+  )
+
+  // 13. 防 AI 脚本离线批量预囤积低难度握手票据 (HANDSHAKE_FLOOD 配额锁)
+  const stockpileIp = '198.51.102.50'
+  const stockpileStatuses = []
+  for (let i = 0; i < 5; i++) {
+    const ecdh = crypto.createECDH('prime256v1')
+    const pub = ecdh.generateKeys().toString('base64url')
+    const [st, body] = await reqJson('POST', '/api/auth/handshake', { pub }, edgeHeaders(stockpileIp))
+    stockpileStatuses.push(`${st}:${body.error || 'OK'}`)
+  }
+  check(
+    '单 IP 连续预囤积未核销握手在第 5 个被即时阻断 (429 HANDSHAKE_FLOOD)',
+    stockpileStatuses.slice(0, 4).every(s => s === '200:OK') && stockpileStatuses[4] === '429:HANDSHAKE_FLOOD',
+    stockpileStatuses.join(', ')
+  )
+
+  // 14. 蜜罐金丝雀诱饵卡密 / SQLi 载荷首包即时封禁 30 分钟 + 封禁态握手前置拦截
+  const honeyIp = '198.51.103.77'
+  const [honeySt, honeyBody, honeyHeaders] = await encryptedAuthPost('/api/auth/login', { authCode: 'DEMO-2026' }, honeyIp)
+  const [lockedHsSt, lockedHsBody] = await reqJson('POST', '/api/auth/handshake', { pub: 'AA' }, edgeHeaders(honeyIp))
+  check(
+    '触碰蜜罐诱饵码 (DEMO-2026) 首包即封禁 30 分钟且封禁期内拒绝下发新握手',
+    honeySt === 429 && Number(honeyHeaders.get('retry-after')) >= 1800 &&
+    lockedHsSt === 429 && lockedHsBody.error === 'RATE_LIMITED'
+  )
+
+  const sqliIp = '198.51.103.88'
+  const [sqliSt] = await encryptedAuthPost('/api/auth/login', { authCode: "' OR '1'='1" }, sqliIp)
+  check('SQL 注入探测载荷触发蜜罐首包即刻 429 封禁', sqliSt === 429)
+
+  // 15. 跨节点转交握手票据被 IP / UA 上下文强绑定拦截
+  const relayHs = await performOneTimeHandshake('198.51.104.10')
+  const [relaySt, relayBody] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '198.51.104.11', relayHs)
+  check('分布式代理跨 IP 转交已算完的握手票据被拦截 (401 HANDSHAKE_EXPIRED)', relaySt === 401 && relayBody.error === 'HANDSHAKE_EXPIRED')
+
+  // 16. 前端零分配 Midstate PoW 求解器与服务端验算跨端一致性基准校验
+  const { solvePowStamp } = await import('../src/utils/powSolver.js')
+  const { verifyPowStamp } = await import('./payloadCrypto.js')
+  const benchSalt = crypto.randomBytes(16).toString('hex')
+  const benchHid = crypto.randomUUID()
+  const t0 = performance.now()
+  const solvedNonce = await solvePowStamp(benchSalt, benchHid, 16)
+  const elapsedMs = Math.round(performance.now() - t0)
+  check(
+    '前端零分配首块预计算 16-bit PoW 求解器与服务端验算一致且高速完成',
+    verifyPowStamp(benchSalt, benchHid, solvedNonce, 16) && elapsedMs < 500,
+    `${elapsedMs}ms`
+  )
+
+  // 17. 生产构建产物轻量化与零协议头/零词库/零 SourceMap 泄露校验
+  const distAssetsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'dist', 'assets')
+  if (fs.existsSync(distAssetsDir)) {
+    const assetFiles = fs.readdirSync(distAssetsDir)
+    const hasMap = assetFiles.some(f => f.endsWith('.map'))
+    const jsFiles = assetFiles.filter(f => f.endsWith('.js'))
+    let totalJsBytes = 0
+    let combinedJs = ''
+    for (const f of jsFiles) {
+      const content = fs.readFileSync(path.join(distAssetsDir, f), 'utf8')
+      totalJsBytes += Buffer.byteLength(content)
+      combinedJs += content
+    }
+    const noLeaks = !['WXJC', 'QQJC', '/api/auth/handshake', 'X-Envelope-Id', 'X-PoW-Nonce', 'eval(', 'Function(']
+      .some(token => combinedJs.includes(token))
+    check(
+      '前端生产包轻量化 (<160KB) 且零词库/零协议头/零 eval/零 SourceMap 泄露',
+      !hasMap && totalJsBytes > 0 && totalJsBytes < 160 * 1024 && noLeaks,
+      `${(totalJsBytes / 1024).toFixed(1)}KB`
+    )
+  }
 } finally {
   srv.close()
   store.close()

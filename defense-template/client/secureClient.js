@@ -1,6 +1,6 @@
-// 框架无关 (Vue / React / Next / Vanilla JS 通用) 浏览器防抓包安全通信客户端 SDK
-// 内置：原生 fetch/WebCrypto 早期快照防 Hook、一次性 ECDH P-256 握手、非阻塞 SHA-256 PoW 求解、
-// AES-256-GCM 双向密文信封、HMAC-SHA256 签名防重放与自动会话刷新。
+// 框架无关 (Vue / React / Next / Vanilla JS 通用) 浏览器防抓包安全通信客户端 SDK（单源共享核心）
+// 内置：原生 fetch/WebCrypto 早期快照防 Hook、一次性 ECDH P-256 握手、零分配极速 SHA-256 PoW 求解、
+// AES-256-GCM 双向密文信封、HMAC-SHA256 签名防重放、自动会话刷新与过期透明重试。
 import { solvePowStamp } from '../../src/utils/powSolver.js'
 
 const g = typeof globalThis !== 'undefined' ? globalThis : window
@@ -14,6 +14,14 @@ const enc = new TextEncoder()
 const dec = new TextDecoder()
 const HKDF_INFO_HS = 'matrix-envelope-hs-v1'
 const HKDF_INFO_SESS = 'matrix-envelope-sess-v1'
+
+const RETRYABLE_CODES = new Set([
+  'SESSION_EXPIRED',
+  'NO_SESSION',
+  'HANDSHAKE_EXPIRED',
+  'TokenExpiredError',
+  'JsonWebTokenError'
+])
 
 function toB64Url(bytes) {
   let bin = ''
@@ -37,6 +45,21 @@ function concatBytes(a, b) {
   return out
 }
 
+function makeClientErr(code, status = 0, retryAfter = null) {
+  const err = new Error(code)
+  err.code = code
+  err.status = status
+  err.retryAfter = retryAfter
+  return err
+}
+
+function makeNonce() {
+  if (typeof nativeCrypto?.randomUUID === 'function') return nativeCrypto.randomUUID()
+  const bytes = new Uint8Array(16)
+  nativeCrypto.getRandomValues(bytes)
+  return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
 export function createSecureApiClient({
   baseUrl = '',
   handshakePath = '/api/auth/handshake',
@@ -44,6 +67,10 @@ export function createSecureApiClient({
   refreshPath = '/api/auth/refresh'
 } = {}) {
   let session = null
+
+  function assertCrypto() {
+    if (!nativeSubtle || !nativeCrypto) throw makeClientErr('CRYPTO_UNAVAILABLE')
+  }
 
   async function rawPost(path, bodyStr, signal, headers = {}) {
     const res = await (nativeFetch || fetch)(baseUrl + path, {
@@ -56,11 +83,8 @@ export function createSecureApiClient({
     let data = {}
     try { data = text ? nativeParse(text) : {} } catch {}
     if (!res.ok) {
-      const err = new Error(data.error || `HTTP_${res.status}`)
-      err.code = data.error || 'SERVER_ERROR'
-      err.status = res.status
-      err.retryAfter = data.retryAfter || res.headers.get('Retry-After')
-      throw err
+      const code = data.error || (res.status === 429 ? 'RATE_LIMITED' : 'SERVER')
+      throw makeClientErr(code, res.status, data.retryAfter || res.headers.get('Retry-After'))
     }
     return data
   }
@@ -68,20 +92,32 @@ export function createSecureApiClient({
   async function seal(key, obj, aad) {
     const iv = new Uint8Array(12)
     nativeCrypto.getRandomValues(iv)
-    const ct = await nativeSubtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(aad) }, key, enc.encode(nativeStringify(obj)))
+    const ct = await nativeSubtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: enc.encode(aad) },
+      key,
+      enc.encode(nativeStringify(obj))
+    )
     return { v: 1, iv: toB64Url(iv), e: toB64Url(ct) }
   }
 
   async function open(key, envObj, aad) {
-    const pt = await nativeSubtle.decrypt(
-      { name: 'AES-GCM', iv: fromB64Url(envObj.iv), additionalData: enc.encode(aad) },
-      key,
-      fromB64Url(envObj.e)
-    )
-    return nativeParse(dec.decode(pt))
+    if (!envObj || typeof envObj.iv !== 'string' || typeof envObj.e !== 'string') {
+      throw makeClientErr('BAD_ENCRYPTED_PAYLOAD')
+    }
+    try {
+      const pt = await nativeSubtle.decrypt(
+        { name: 'AES-GCM', iv: fromB64Url(envObj.iv), additionalData: enc.encode(aad) },
+        key,
+        fromB64Url(envObj.e)
+      )
+      return nativeParse(dec.decode(pt))
+    } catch {
+      throw makeClientErr('BAD_ENCRYPTED_PAYLOAD')
+    }
   }
 
   async function oneTimeHandshake(signal) {
+    assertCrypto()
     const kp = await nativeSubtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])
     const cPub = new Uint8Array(await nativeSubtle.exportKey('raw', kp.publicKey))
     const hs = await rawPost(handshakePath, nativeStringify({ pub: toB64Url(cPub) }), signal)
@@ -112,8 +148,9 @@ export function createSecureApiClient({
     return open(hs.key, res, `RES\n${aad}`)
   }
 
-  async function bindSession(rawSession) {
-    const secretBytes = enc.encode(rawSession.signingSecret)
+  async function bindSession(rawSession, credentialKey = '') {
+    const signingSecret = rawSession.signingSecret || session?.signingSecret
+    const secretBytes = enc.encode(signingSecret)
     const hmacKey = await nativeSubtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
     const hkdf = await nativeSubtle.importKey('raw', secretBytes, 'HKDF', false, ['deriveKey'])
     const dataKey = await nativeSubtle.deriveKey(
@@ -124,7 +161,10 @@ export function createSecureApiClient({
       ['encrypt', 'decrypt']
     )
     session = {
+      ...session,
       ...rawSession,
+      signingSecret,
+      credentialKey: credentialKey || session?.credentialKey || '',
       hmacKey,
       dataKey,
       expiresAt: Date.now() + Math.max(10, (rawSession.expiresIn || 600) - 30) * 1000
@@ -132,37 +172,59 @@ export function createSecureApiClient({
     return session
   }
 
-  async function login(credentialsObj, signal) {
+  async function login(credentialsObj, signal, credentialKey = '') {
     const r = await handshakeRequest(loginPath, credentialsObj, signal)
-    return bindSession(r)
+    return bindSession(r, credentialKey)
   }
 
-  async function postEncrypted(path, payloadObj, signal) {
-    if (!session || Date.now() >= session.expiresAt) {
-      if (session?.refreshToken) {
+  async function ensureSession(credentialsObj, signal, credentialKey = '') {
+    if (credentialKey && session?.credentialKey !== credentialKey) session = null
+    if (session && Date.now() < session.expiresAt) return session
+
+    if (session?.refreshToken) {
+      try {
         const r = await handshakeRequest(refreshPath, { refreshToken: session.refreshToken }, signal)
-        await bindSession({ ...session, ...r })
-      } else {
-        throw new Error('NO_ACTIVE_SESSION')
+        return await bindSession(r, credentialKey)
+      } catch (e) {
+        if (signal?.aborted) throw e
+        session = null
       }
     }
+    if (!credentialsObj) throw makeClientErr('NO_ACTIVE_SESSION')
+    return login(credentialsObj, signal, credentialKey)
+  }
+
+  async function postEncrypted(path, payloadObj, signalOrOpts, retried = false) {
+    const isOpts = signalOrOpts && typeof signalOrOpts === 'object' && !('aborted' in signalOrOpts)
+    const signal = isOpts ? signalOrOpts.signal : signalOrOpts
+    const credentials = isOpts ? signalOrOpts.credentials : null
+    const credentialKey = isOpts ? (signalOrOpts.credentialKey || '') : ''
+
+    await ensureSession(credentials, signal, credentialKey)
+
     const ts = String(Date.now())
-    const nonce = nativeCrypto.randomUUID()
+    const nonce = makeNonce()
     const aad = `POST\n${path}\n${ts}\n${nonce}`
     const sealed = await seal(session.dataKey, payloadObj, `REQ\n${aad}`)
     const bodyStr = nativeStringify(sealed)
     const mac = await nativeSubtle.sign('HMAC', session.hmacKey, enc.encode(['POST', path, bodyStr, ts, nonce].join('\n')))
     const sig = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
 
-    const encRes = await rawPost(path, bodyStr, signal, {
-      Authorization: `Bearer ${session.accessToken}`,
-      'X-Timestamp': ts,
-      'X-Nonce': nonce,
-      'X-Signature': sig,
-      'X-Payload-Enc': 'aes-256-gcm'
-    })
-    return open(session.dataKey, encRes, `RES\n${aad}`)
+    try {
+      const encRes = await rawPost(path, bodyStr, signal, {
+        Authorization: `Bearer ${session.accessToken}`,
+        'X-Timestamp': ts,
+        'X-Nonce': nonce,
+        'X-Signature': sig,
+        'X-Payload-Enc': 'aes-256-gcm'
+      })
+      return await open(session.dataKey, encRes, `RES\n${aad}`)
+    } catch (e) {
+      if (!credentials || !RETRYABLE_CODES.has(e.code) || retried) throw e
+      session = null
+      return postEncrypted(path, payloadObj, signalOrOpts, true)
+    }
   }
 
-  return { login, postEncrypted, clearSession: () => { session = null } }
+  return { login, ensureSession, postEncrypted, clearSession: () => { session = null } }
 }

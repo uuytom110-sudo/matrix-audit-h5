@@ -1,7 +1,7 @@
-// 多平台动态模拟数据引擎（微信 / 抖音 / 快手 / 小红书）
+// 多平台动态模拟数据引擎（微信 / QQ / 抖音 / 快手 / 小红书 单源共享）
 // 每次核销成功后，随机抖动生成 0–10 条正式、严肃、符合平台安全风控工单语态的结构化记录，
 // 同时覆盖任何日常活跃用户均会命中的普适社交/浏览/发言场景；举报人 ID 8–10 个 * 强遮挡。
-import crypto from 'node:crypto'
+// 采用标准 WebCrypto getRandomValues，前后端（仅 DEV 动态加载）共享同一词库，消除 19KB 重复文件。
 
 const STATUS_TAGS = ['记录匹配成功', '历史记录已同步', '来源校验通过']
 
@@ -357,19 +357,31 @@ const LOWER = 'abcdefghjkmnpqrstuvwxyz'
 const ALNUM = 'abcdefghjkmnpqrstuvwxyz23456789'
 const DIGITS = '0123456789'
 
+const RAND_BUF = new Uint32Array(1)
+function randBelow(max) {
+  if (max <= 1) return 0
+  const limit = 0x100000000 - (0x100000000 % max)
+  let x = 0
+  do {
+    globalThis.crypto.getRandomValues(RAND_BUF)
+    x = RAND_BUF[0]
+  } while (x >= limit)
+  return x % max
+}
+
 function randInt(min, max) {
-  return crypto.randomInt(min, max + 1)
+  return min + randBelow(max - min + 1)
 }
 
 function randChars(charset, len) {
   let s = ''
-  for (let i = 0; i < len; i++) s += charset[crypto.randomInt(0, charset.length)]
+  for (let i = 0; i < len; i++) s += charset[randBelow(charset.length)]
   return s
 }
 
 function pickWeightedCount() {
   const totalWeight = COUNT_WEIGHTS.reduce((sum, [, w]) => sum + w, 0)
-  let r = crypto.randomInt(0, totalWeight)
+  let r = randBelow(totalWeight)
   for (const [count, w] of COUNT_WEIGHTS) {
     if (r < w) return count
     r -= w
@@ -380,7 +392,7 @@ function pickWeightedCount() {
 function shuffle(arr) {
   const copy = [...arr]
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = crypto.randomInt(0, i + 1)
+    const j = randBelow(i + 1)
     ;[copy[i], copy[j]] = [copy[j], copy[i]]
   }
   return copy
@@ -401,7 +413,7 @@ function formatTimeCode(date) {
 // 生成随机且高可信度的各平台脱敏举报人 ID（中间固定 8–10 个 * 强遮挡，仅保留极短随机首尾，杜绝巧合搜到真实他人）
 function makeMaskedReporter(platform) {
   const stars = '*'.repeat(randInt(8, 10))
-  const mode = crypto.randomInt(0, 3)
+  const mode = randBelow(3)
 
   if (platform === 'wechat') {
     if (mode === 0) return `wxid_${randChars(ALNUM, 1)}${stars}${randChars(ALNUM, 2)}`
@@ -455,7 +467,7 @@ export function generateReportRecords(platform, account) {
     return {
       id: `${platform}-${Date.now()}-${i}-${tail}`,
       time: formatDateTime(dt),
-      status: STATUS_TAGS[crypto.randomInt(0, STATUS_TAGS.length)],
+      status: STATUS_TAGS[randBelow(STATUS_TAGS.length)],
       account,
       reporter: makeMaskedReporter(platform),
       type: item.type,

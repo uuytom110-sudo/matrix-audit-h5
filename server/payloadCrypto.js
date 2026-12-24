@@ -1,10 +1,12 @@
-// 应用层防抓包信封加密 + 一次性原子握手销毁 + 动态难度 SHA-256 工作量证明 (Hashcash PoW)
-// 核心防爆破特性：
-// 1. 严格单次握手 (1 hid = 1 次登录/刷新尝试)：基于 SQLite 事务原子读取并立即销毁，多线程复用同一握手密钥直接失效。
-// 2. 服务端零成本校验 SHA-256 算力戳 (X-PoW-Nonce)：正常浏览器耗时仅几十毫秒，自动化并发爆破脚本算力成本呈指数级放大，且全局异常时自动提升难度。
+// 应用层防抓包信封加密 + 一次性原子握手销毁 + 防离线预囤积握手配额 + 动态难度 SHA-256 PoW
+// 核心防 AI 爆破特性：
+// 1. 严格单次握手 (1 hid = 1 request)：基于事务原子读取即销毁，多线程复用同一握手密钥直接失效。
+// 2. 未核销握手并发配额锁 (maxPending)：阻断 AI 脚本在触发登录锁前批量预囤积低难度握手挑战进行多核离线并行算力爆破。
+// 3. IP + UA 指纹双重上下文绑定：防止分布式节点间转交已算完的握手票据。
+// 4. 服务端零成本校验 SHA-256 算力戳 (X-PoW-Nonce)：单次哈希即可验算，攻击态可动态抬升至 21 bits。
 import crypto from 'node:crypto'
 
-const HANDSHAKE_TTL_SEC = 180 // 一次性握手有效期 3 分钟
+const HANDSHAKE_TTL_SEC = 60 // 缩短单次握手窗口至 60 秒，压制离线囤积时间窗
 const HKDF_INFO_HANDSHAKE = Buffer.from('matrix-envelope-hs-v1', 'utf8')
 const HKDF_INFO_SESSION = Buffer.from('matrix-envelope-sess-v1', 'utf8')
 
@@ -29,7 +31,6 @@ export function verifyPowStamp(powSalt, hid, nonceStr, bits) {
   return hasLeadingZeroBits(digest, bits)
 }
 
-// 供自动化冒烟测试与服务端基准校验使用的同步求解器
 export function solvePowStampSync(powSalt, hid, bits) {
   if (!bits || bits <= 0) return '0'
   const prefix = `${powSalt}:${hid}:`
@@ -40,19 +41,45 @@ export function solvePowStampSync(powSalt, hid, bits) {
   }
 }
 
-export function makePayloadCrypto({ store, defaultPowBits = Number(process.env.POW_BITS) || 15 }) {
-  function createHandshake(clientPubB64, clientIp = '', powBits = defaultPowBits) {
+export function hashUaFingerprint(ua = '') {
+  if (!ua) return ''
+  return crypto.createHash('sha256').update(String(ua).slice(0, 256)).digest('hex').slice(0, 16)
+}
+
+export function makePayloadCrypto({
+  store,
+  defaultPowBits = Number(process.env.POW_BITS ?? 16),
+  maxPendingPerIp = Number(process.env.MAX_PENDING_HANDSHAKES) || 4
+}) {
+  function releasePending(ip) {
+    if (!ip) return
+    const pKey = `hspend:${ip}`
+    const cur = Number(store.get(pKey)) || 0
+    if (cur <= 1) store.del(pKey)
+    else store.set(pKey, cur - 1, HANDSHAKE_TTL_SEC)
+  }
+
+  function createHandshake(clientPubB64, clientIp = '', powBits = defaultPowBits, { ua = '' } = {}) {
     if (!clientPubB64 || typeof clientPubB64 !== 'string' || clientPubB64.length > 128) {
-      return { ok: false, reason: 'BAD_HANDSHAKE' }
+      return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
     }
+
+    if (clientIp && maxPendingPerIp > 0) {
+      const pKey = `hspend:${clientIp}`
+      const pending = Number(store.get(pKey)) || 0
+      if (pending >= maxPendingPerIp) {
+        return { ok: false, status: 429, reason: 'HANDSHAKE_FLOOD', retryAfter: 30 }
+      }
+    }
+
     let clientPub
     try {
       clientPub = Buffer.from(clientPubB64, 'base64url')
       if (clientPub.length !== 65 || clientPub[0] !== 0x04) {
-        return { ok: false, reason: 'BAD_HANDSHAKE' }
+        return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
       }
     } catch {
-      return { ok: false, reason: 'BAD_HANDSHAKE' }
+      return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
     }
 
     try {
@@ -67,11 +94,16 @@ export function makePayloadCrypto({ store, defaultPowBits = Number(process.env.P
         crypto.hkdfSync('sha256', sharedSecret, salt, Buffer.concat([HKDF_INFO_HANDSHAKE, Buffer.from(hid, 'utf8')]), 32)
       )
 
+      if (clientIp && maxPendingPerIp > 0) {
+        store.incr(`hspend:${clientIp}`, HANDSHAKE_TTL_SEC)
+      }
+
       store.set(
         `hs:${hid}`,
         {
           key: aesKey.toString('base64url'),
           ip: clientIp || '',
+          ua: hashUaFingerprint(ua),
           powSalt,
           powBits: bits
         },
@@ -86,17 +118,16 @@ export function makePayloadCrypto({ store, defaultPowBits = Number(process.env.P
         expiresIn: HANDSHAKE_TTL_SEC
       }
     } catch {
-      return { ok: false, reason: 'BAD_HANDSHAKE' }
+      return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
     }
   }
 
-  // 一次性原子核销握手通道 + 校验客户端 IP 与 SHA-256 算力证明
-  function consumeHandshakeKey(hid, clientIp = '', powNonce = '') {
+  // 一次性原子核销握手通道 + 释放待处理配额 + 校验客户端 IP / UA 指纹与 SHA-256 算力证明
+  function consumeHandshakeKey(hid, clientIp = '', powNonce = '', { ua = '' } = {}) {
     if (!hid || typeof hid !== 'string' || hid.length > 64) {
       return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
     }
     const cacheKey = `hs:${hid}`
-    // 优先使用 SQLite 事务原子读取并删除（多线程并发下仅首个请求可拿到 entry，彻底封死复用 hid 爆破）
     const entry = typeof store.take === 'function'
       ? store.take(cacheKey)
       : (() => { const v = store.get(cacheKey); store.del(cacheKey); return v })()
@@ -104,7 +135,12 @@ export function makePayloadCrypto({ store, defaultPowBits = Number(process.env.P
     if (!entry?.key) {
       return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
     }
+    releasePending(entry.ip)
+
     if (entry.ip && clientIp && entry.ip !== clientIp) {
+      return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
+    }
+    if (entry.ua && ua && entry.ua !== hashUaFingerprint(ua)) {
       return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
     }
     if (entry.powBits > 0 && !verifyPowStamp(entry.powSalt, hid, powNonce, entry.powBits)) {

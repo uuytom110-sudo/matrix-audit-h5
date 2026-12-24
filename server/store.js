@@ -92,9 +92,18 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     INSERT OR IGNORE INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)
   `)
 
+  const stmtSessionPrune = sqlite.prepare(
+    'DELETE FROM refresh_sessions WHERE expires_at <= ? OR (revoked = 1 AND created_at <= ?)'
+  )
+
   let ops = 0
   function maybePrune() {
-    if (++ops % 200 === 0) stmtKvPrune.run(Date.now())
+    const n = ++ops
+    if (n % 150 === 0) {
+      const now = Date.now()
+      stmtKvPrune.run(now)
+      if (n % 600 === 0) stmtSessionPrune.run(now, now - 86400 * 1000)
+    }
   }
 
   const kvIncrTx = sqlite.transaction((key, windowSec) => {

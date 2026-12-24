@@ -18,7 +18,7 @@ export function makeRequestSigning({ redis }) {
       const tsHeader = req.header('X-Timestamp')
       const nonce = (req.header('X-Nonce') || '').trim()
       const sig = (req.header('X-Signature') || '').trim()
-      if (!tsHeader || !nonce || !sig) {
+      if (!tsHeader || !nonce || !sig || nonce.length < 4 || nonce.length > 64 || !/^[A-Za-z0-9._:-]+$/.test(nonce)) {
         return res.status(401).json({ error: 'MISSING_SIGNATURE' })
       }
       const ts = Number(tsHeader)
