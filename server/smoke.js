@@ -179,8 +179,8 @@ try {
     { password: process.env.ADMIN_PASSWORD },
     {
       'X-Admin-Action': '1',
-      Origin: 'https://app.xierimei.club',
-      'X-Forwarded-Host': 'matrix-audit-h-5693d.containers.snapdeploy.app',
+      Origin: 'https://app.example.com',
+      'X-Forwarded-Host': 'origin-node.containers.example.app',
       'Sec-Fetch-Site': 'same-origin'
     }
   )
