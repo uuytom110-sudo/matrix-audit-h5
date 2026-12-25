@@ -412,6 +412,51 @@ try {
       `${(totalJsBytes / 1024).toFixed(1)}KB`
     )
   }
+
+  // 18. 产出层稳定性测试：同一账号跨会话/换大小写反复查询结果 100% 字节级一致（含时间、举报人、单号、ID）
+  const [stabCard] = store.db.createCardKeys({ count: 1, maxUses: 10, days: 7, prefix: 'STAB' })
+  const [, stabSess] = await encryptedAuthPost('/api/auth/login', { authCode: stabCard.code }, '203.0.113.66')
+  const [stA, resA] = await encryptedSignedQuery(stabSess, 'wechat', 'Wx_Stable_8899', { ip: '203.0.113.66', nonce: 'stab-1' })
+  const [stB, resB] = await encryptedSignedQuery(stabSess, 'wechat', 'wx_stable_8899', { ip: '203.0.113.66', nonce: 'stab-2' })
+  const sameRecords = stA === 200 && stB === 200 &&
+    resA.account === 'wx_stable_8899' &&
+    resB.account === 'wx_stable_8899' &&
+    JSON.stringify(resA.records) === JSON.stringify(resB.records)
+  check(
+    '同一账号跨次/换大小写查询产出数据 100% 稳定零漂移',
+    sameRecords,
+    `records=${resA.records?.length}`
+  )
+
+  // 19. 产出层时间倒序与流水号一致性校验（严格最新在前、绝无未来时间）
+  const { generateReportRecords } = await import('./mockEngine.js')
+  let multiRecords = []
+  for (let i = 0; i < 30; i++) {
+    const candidate = generateReportRecords('qq', String(380000000 + i), { seedHex: crypto.createHash('sha256').update(`t:${i}`).digest('hex') })
+    if (candidate.length >= 3) { multiRecords = candidate; break }
+  }
+  let strictlyDesc = multiRecords.length >= 3
+  for (let i = 1; i < multiRecords.length; i++) {
+    if (!(multiRecords[i - 1].time > multiRecords[i].time)) strictlyDesc = false
+  }
+  const latestNoSeq = multiRecords[0]?.recordNo?.split('-')[2]
+  const oldestNoSeq = multiRecords[multiRecords.length - 1]?.recordNo?.split('-')[2]
+  check(
+    '产出记录严格按北京时间倒序排列且流水号顺序对齐',
+    strictlyDesc && latestNoSeq === String(multiRecords.length).padStart(3, '0') && oldestNoSeq === '001',
+    `${multiRecords[0]?.time} -> ${multiRecords[multiRecords.length - 1]?.time}`
+  )
+
+  // 20. 已清除 empty / timeout 调试后门（不再触发强制 0 条或 20s 慢速挂起）
+  const tBackdoor = performance.now()
+  const [toSt] = await encryptedSignedQuery(stabSess, 'wechat', 'timeout_check99', { ip: '203.0.113.66', nonce: 'stab-3' })
+  const toMs = Math.round(performance.now() - tBackdoor)
+  let nonEmptyHit = false
+  for (let i = 0; i < 15; i++) {
+    const recs = generateReportRecords('wechat', `empty_real_${i}`, { seedHex: crypto.createHash('sha256').update(`emp:${i}`).digest('hex') })
+    if (recs.length > 0) { nonEmptyHit = true; break }
+  }
+  check('生产环境已彻底清除 empty / timeout 测试后门 (无 20s 慢速 DoS)', toSt === 200 && toMs < 1000 && nonEmptyHit, `${toMs}ms`)
 } finally {
   srv.close()
   store.close()

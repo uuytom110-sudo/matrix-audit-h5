@@ -357,31 +357,86 @@ const LOWER = 'abcdefghjkmnpqrstuvwxyz'
 const ALNUM = 'abcdefghjkmnpqrstuvwxyz23456789'
 const DIGITS = '0123456789'
 
-const RAND_BUF = new Uint32Array(1)
-function randBelow(max) {
-  if (max <= 1) return 0
-  const limit = 0x100000000 - (0x100000000 % max)
-  let x = 0
-  do {
-    globalThis.crypto.getRandomValues(RAND_BUF)
-    x = RAND_BUF[0]
-  } while (x >= limit)
-  return x % max
+function rotl32(x, k) {
+  return ((x << k) | (x >>> (32 - k))) >>> 0
 }
 
-function randInt(min, max) {
-  return min + randBelow(max - min + 1)
+function mix32(z) {
+  z = (z ^ (z >>> 16)) >>> 0
+  z = Math.imul(z, 0x85ebca6b) >>> 0
+  z = (z ^ (z >>> 13)) >>> 0
+  z = Math.imul(z, 0xc2b2ae35) >>> 0
+  return (z ^ (z >>> 16)) >>> 0
 }
 
-function randChars(charset, len) {
-  let s = ''
-  for (let i = 0; i < len; i++) s += charset[randBelow(charset.length)]
-  return s
+// 确定性 128-bit xoshiro128** 伪随机数发生器（由服务端 HMAC-SHA256 密钥加盐种子初始化，同账号零漂移、离线不可预测）
+function createSeededRng(seedKey, seedHex = '') {
+  let s0, s1, s2, s3
+  if (typeof seedHex === 'string' && /^[0-9a-f]{32,}$/i.test(seedHex)) {
+    s0 = parseInt(seedHex.slice(0, 8), 16) >>> 0
+    s1 = parseInt(seedHex.slice(8, 16), 16) >>> 0
+    s2 = parseInt(seedHex.slice(16, 24), 16) >>> 0
+    s3 = parseInt(seedHex.slice(24, 32), 16) >>> 0
+    if (seedHex.length >= 64) {
+      s0 = (s0 ^ parseInt(seedHex.slice(32, 40), 16)) >>> 0
+      s1 = (s1 ^ parseInt(seedHex.slice(40, 48), 16)) >>> 0
+      s2 = (s2 ^ parseInt(seedHex.slice(48, 56), 16)) >>> 0
+      s3 = (s3 ^ parseInt(seedHex.slice(56, 64), 16)) >>> 0
+    }
+  } else {
+    // 浏览器 DEV 预览回退路径：纯 JS 确定性哈希展开
+    let h0 = 0x811c9dc5, h1 = 0x9e3779b9, h2 = 0x85ebca6b, h3 = 0xc2b2ae35
+    const str = String(seedKey || '')
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i)
+      h0 = Math.imul(h0 ^ ch, 0x01000193) >>> 0
+      h1 = Math.imul(h1 ^ (ch + i), 0x85ebca6b) >>> 0
+      h2 = Math.imul(h2 ^ (ch * 31), 0xc2b2ae35) >>> 0
+      h3 = Math.imul(h3 ^ (ch ^ (i << 3)), 0x27d4eb2d) >>> 0
+    }
+    s0 = mix32(h0); s1 = mix32(h1); s2 = mix32(h2); s3 = mix32(h3)
+  }
+  if ((s0 | s1 | s2 | s3) === 0) s0 = 0x9e3779b9
+
+  function nextU32() {
+    const result = Math.imul(rotl32(Math.imul(s1, 5) >>> 0, 7), 9) >>> 0
+    const t = (s1 << 9) >>> 0
+    s2 ^= s0
+    s3 ^= s1
+    s1 ^= s2
+    s0 ^= s3
+    s2 ^= t
+    s3 = rotl32(s3, 11)
+    return result
+  }
+
+  for (let i = 0; i < 16; i++) nextU32()
+
+  function below(max) {
+    if (max <= 1) return 0
+    const limit = 0x100000000 - (0x100000000 % max)
+    let x = 0
+    do {
+      x = nextU32()
+    } while (x >= limit)
+    return x % max
+  }
+
+  return {
+    nextU32,
+    below,
+    int: (min, max) => min + below(max - min + 1),
+    chars: (charset, len) => {
+      let s = ''
+      for (let i = 0; i < len; i++) s += charset[below(charset.length)]
+      return s
+    }
+  }
 }
 
-function pickWeightedCount() {
+function pickWeightedCount(rng) {
   const totalWeight = COUNT_WEIGHTS.reduce((sum, [, w]) => sum + w, 0)
-  let r = randBelow(totalWeight)
+  let r = rng.below(totalWeight)
   for (const [count, w] of COUNT_WEIGHTS) {
     if (r < w) return count
     r -= w
@@ -389,10 +444,10 @@ function pickWeightedCount() {
   return 3
 }
 
-function shuffle(arr) {
+function shuffle(arr, rng) {
   const copy = [...arr]
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = randBelow(i + 1)
+    const j = rng.below(i + 1)
     ;[copy[i], copy[j]] = [copy[j], copy[i]]
   }
   return copy
@@ -402,79 +457,105 @@ function pad2(n) {
   return String(n).padStart(2, '0')
 }
 
-function formatDateTime(date) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+// 统一按北京时间 (UTC+8) 格式化，消除云容器 UTC 时区偏差
+const TZ_OFFSET_MS = 8 * 3600 * 1000
+function toBeijingParts(ms) {
+  const d = new Date(ms + TZ_OFFSET_MS)
+  return {
+    y: d.getUTCFullYear(),
+    m: d.getUTCMonth() + 1,
+    d: d.getUTCDate(),
+    hh: d.getUTCHours(),
+    mm: d.getUTCMinutes(),
+    ss: d.getUTCSeconds()
+  }
 }
 
-function formatTimeCode(date) {
-  return `${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`
+function formatDateTime(ms) {
+  const p = toBeijingParts(ms)
+  return `${p.y}-${pad2(p.m)}-${pad2(p.d)} ${pad2(p.hh)}:${pad2(p.mm)}:${pad2(p.ss)}`
 }
 
-// 生成随机且高可信度的各平台脱敏举报人 ID（中间固定 8–10 个 * 强遮挡，仅保留极短随机首尾，杜绝巧合搜到真实他人）
-function makeMaskedReporter(platform) {
-  const stars = '*'.repeat(randInt(8, 10))
-  const mode = randBelow(3)
+function formatTimeCode(ms) {
+  const p = toBeijingParts(ms)
+  return `${pad2(p.hh)}${pad2(p.mm)}${pad2(p.ss)}`
+}
+
+// 稳定时间锚点：默认锁定当前北京时间当月 1 日 00:00:00，确保同账号反复查询/容器重启后时间戳毫秒级零漂移且永不出现未来时间
+function resolveStableAnchorMs(anchorMs) {
+  if (Number.isFinite(anchorMs) && anchorMs > 0) return anchorMs
+  const nowBj = new Date(Date.now() + TZ_OFFSET_MS)
+  return Date.UTC(nowBj.getUTCFullYear(), nowBj.getUTCMonth(), 1, 0, 0, 0) - TZ_OFFSET_MS
+}
+
+// 生成确定性且高可信度的各平台脱敏举报人 ID（中间固定 8–10 个 * 强遮挡，仅保留极短随机首尾）
+function makeMaskedReporter(platform, rng) {
+  const stars = '*'.repeat(rng.int(8, 10))
+  const mode = rng.below(3)
 
   if (platform === 'wechat') {
-    if (mode === 0) return `wxid_${randChars(ALNUM, 1)}${stars}${randChars(ALNUM, 2)}`
-    if (mode === 1) return `${randChars(LOWER, 2)}_${stars}${randChars(DIGITS, 2)}`
-    return `${randChars(LOWER, 2)}${randChars(DIGITS, 1)}${stars}${randChars(ALNUM, 2)}`
+    if (mode === 0) return `wxid_${rng.chars(ALNUM, 1)}${stars}${rng.chars(ALNUM, 2)}`
+    if (mode === 1) return `${rng.chars(LOWER, 2)}_${stars}${rng.chars(DIGITS, 2)}`
+    return `${rng.chars(LOWER, 2)}${rng.chars(DIGITS, 1)}${stars}${rng.chars(ALNUM, 2)}`
   }
   if (platform === 'qq') {
-    if (mode === 0) return `${randChars('123456789', 1)}${stars}${randChars(DIGITS, 2)}`
-    if (mode === 1) return `qq_${randChars('123456789', 1)}${stars}${randChars(DIGITS, 2)}`
-    return `${randChars('123456789', 1)}${randChars(DIGITS, 1)}${stars}${randChars(DIGITS, 1)}`
+    if (mode === 0) return `${rng.chars('123456789', 1)}${stars}${rng.chars(DIGITS, 2)}`
+    if (mode === 1) return `qq_${rng.chars('123456789', 1)}${stars}${rng.chars(DIGITS, 2)}`
+    return `${rng.chars('123456789', 1)}${rng.chars(DIGITS, 1)}${stars}${rng.chars(DIGITS, 1)}`
   }
   if (platform === 'douyin') {
-    if (mode === 0) return `dy${randChars(ALNUM, 1)}${stars}${randChars(DIGITS, 2)}`
-    if (mode === 1) return `${randChars('123456789', 1)}${randChars(DIGITS, 1)}${stars}${randChars(DIGITS, 2)}`
-    return `${randChars(LOWER, 2)}${stars}${randChars(DIGITS, 2)}`
+    if (mode === 0) return `dy${rng.chars(ALNUM, 1)}${stars}${rng.chars(DIGITS, 2)}`
+    if (mode === 1) return `${rng.chars('123456789', 1)}${rng.chars(DIGITS, 1)}${stars}${rng.chars(DIGITS, 2)}`
+    return `${rng.chars(LOWER, 2)}${stars}${rng.chars(DIGITS, 2)}`
   }
   if (platform === 'kuaishou') {
-    if (mode === 0) return `ks${randChars(ALNUM, 1)}${stars}${randChars(DIGITS, 2)}`
-    if (mode === 1) return `${randChars('123456789', 1)}${randChars(DIGITS, 1)}${stars}${randChars(DIGITS, 2)}`
-    return `${randChars(LOWER, 2)}_${stars}${randChars(ALNUM, 2)}`
+    if (mode === 0) return `ks${rng.chars(ALNUM, 1)}${stars}${rng.chars(DIGITS, 2)}`
+    if (mode === 1) return `${rng.chars('123456789', 1)}${rng.chars(DIGITS, 1)}${stars}${rng.chars(DIGITS, 2)}`
+    return `${rng.chars(LOWER, 2)}_${stars}${rng.chars(ALNUM, 2)}`
   }
   // xiaohongshu
-  if (mode === 0) return `xhs_${randChars(ALNUM, 1)}${stars}${randChars(DIGITS, 2)}`
-  if (mode === 1) return `${randChars('123456789', 1)}${randChars(DIGITS, 1)}${stars}${randChars(DIGITS, 2)}`
-  return `${randChars(LOWER, 2)}${stars}${randChars(ALNUM, 2)}`
+  if (mode === 0) return `xhs_${rng.chars(ALNUM, 1)}${stars}${rng.chars(DIGITS, 2)}`
+  if (mode === 1) return `${rng.chars('123456789', 1)}${rng.chars(DIGITS, 1)}${stars}${rng.chars(DIGITS, 2)}`
+  return `${rng.chars(LOWER, 2)}${stars}${rng.chars(ALNUM, 2)}`
 }
 
-export function generateReportRecords(platform, account) {
-  if (String(account || '').toLowerCase().includes('empty')) return []
+export function generateReportRecords(platform, account, { seedHex = '', anchorMs } = {}) {
+  const cleanAccount = String(account || '').trim()
+  const normAccount = cleanAccount.toLowerCase()
+  const rng = createSeededRng(`${platform}:${normAccount}`, seedHex)
 
-  const count = pickWeightedCount()
+  const count = pickWeightedCount(rng)
   if (count === 0) return []
 
   const dict = PLATFORM_DICT[platform] || PLATFORM_DICT.wechat
-  const pickedCases = shuffle(dict.cases).slice(0, count)
-  const nodes = shuffle(dict.nodes)
+  const pickedCases = shuffle(dict.cases, rng).slice(0, count)
+  const nodes = shuffle(dict.nodes, rng)
 
-  const now = Date.now()
-  let accMs = randInt(12, 180) * 60 * 1000
-  const offsetsMs = Array.from({ length: count }, () => {
-    const cur = accMs
-    accMs += randInt(6, 78) * 3600 * 1000 + randInt(11, 3589) * 1000
+  const baseAnchor = resolveStableAnchorMs(anchorMs)
+  let accMs = rng.int(18, 960) * 60 * 1000 + rng.int(3, 57) * 1000
+  const timestamps = Array.from({ length: count }, () => {
+    const cur = baseAnchor - accMs
+    accMs += rng.int(8, 84) * 3600 * 1000 + rng.int(17, 3583) * 1000
     return cur
   })
 
-  return offsetsMs.map((offset, i) => {
-    const dt = new Date(now - offset)
-    const seq = String(i + 1).padStart(3, '0')
-    const tail = String(randInt(1000, 9999))
+  // 返回严格按时间倒序（最新在前、最旧在后），且 recordNo 流水号按发生时间先后递增（001 最早 -> 00N 最新）
+  return timestamps.map((ts, i) => {
+    const chronoSeq = String(count - i).padStart(3, '0')
+    const tail = String(rng.int(1000, 9999))
     const item = pickedCases[i]
+    const stableId = `${platform}-${rng.nextU32().toString(36)}-${chronoSeq}`
     return {
-      id: `${platform}-${Date.now()}-${i}-${tail}`,
-      time: formatDateTime(dt),
-      status: STATUS_TAGS[randBelow(STATUS_TAGS.length)],
-      account,
-      reporter: makeMaskedReporter(platform),
+      id: stableId,
+      time: formatDateTime(ts),
+      status: STATUS_TAGS[rng.below(STATUS_TAGS.length)],
+      account: cleanAccount,
+      reporter: makeMaskedReporter(platform, rng),
       type: item.type,
       reason: item.reason,
       node: nodes[i % nodes.length],
       channel: item.channel,
-      recordNo: `${dict.prefix}-${formatTimeCode(dt)}-${seq}-${tail}`
+      recordNo: `${dict.prefix}-${formatTimeCode(ts)}-${chronoSeq}-${tail}`
     }
   })
 }

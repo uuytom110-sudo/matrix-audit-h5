@@ -59,6 +59,9 @@ export function createApp({
   const adminJwtKey = adminSigningKey || (process.env.ADMIN_SIGN_SECRET
     ? deriveSubKey(process.env.ADMIN_SIGN_SECRET, 'matrix-admin-jwt-v1')
     : deriveSubKey(baseSecret, 'matrix-admin-jwt-v1'))
+  const outputSeedKey = deriveSubKey(process.env.OUTPUT_SEED_SECRET || baseSecret, 'matrix-output-seed-v1')
+  const parsedAnchor = process.env.OUTPUT_ANCHOR_ISO ? Date.parse(process.env.OUTPUT_ANCHOR_ISO) : NaN
+  const outputAnchorMs = Number.isFinite(parsedAnchor) ? parsedAnchor : undefined
 
   const keyId = kid || process.env.JWT_KID || 'v1'
   const maxSessions = Number(process.env.MAX_SESSIONS) || 3
@@ -283,7 +286,8 @@ export function createApp({
         return fail(res, 400, 'BAD_ACCOUNT')
       }
 
-      const cleanAccount = account.trim()
+      const rawClean = account.trim()
+      const cleanAccount = rules[platform]?.lower ? rawClean.toLowerCase() : rawClean
       const employeeId = req.auth.sub
       const cardCode = req.session?.cardCode || req.auth?.tc || ''
 
@@ -321,12 +325,20 @@ export function createApp({
       }
 
       const anomaly = await risk.checkQueryVolumeAnomaly(employeeId)
-      const records = generateReportRecords(platform, cleanAccount)
+      const seedHex = crypto
+        .createHmac('sha256', outputSeedKey)
+        .update(`${platform}:${cleanAccount.toLowerCase()}`)
+        .digest('hex')
+      const records = generateReportRecords(platform, cleanAccount, {
+        seedHex,
+        anchorMs: outputAnchorMs
+      })
       const delayMs = process.env.NODE_ENV === 'test'
         ? 10
-        : (cleanAccount.toLowerCase().includes('timeout') ? 20000 : (anomaly.anomaly ? 1200 : 500))
+        : (anomaly.anomaly ? 1200 : 500)
 
       setTimeout(() => {
+        if (res.writableEnded || res.destroyed) return
         res.sendEnvelope({
           taskId: crypto.randomUUID(),
           platform,

@@ -3,9 +3,9 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 const props = defineProps({ platform: Object, account: String, records: Array })
 defineEmits(['close'])
 const list = ref([])
-const total = props.records.length
-const done = computed(() => list.value.length === total)
-const status = computed(() => done.value ? '查询完成' : list.value.length ? `查询中 ${list.value.length}/${total}` : '准备查询')
+const total = computed(() => props.records?.length || 0)
+const done = computed(() => list.value.length === total.value)
+const status = computed(() => done.value ? '查询完成' : list.value.length ? `查询中 ${list.value.length}/${total.value}` : '准备查询')
 const fields = [
   ['被举报账号', 'account'],
   ['举报人', 'reporter'],
@@ -23,10 +23,11 @@ watch(status, fit)
 onMounted(fit)
 let timer
 onMounted(() => {
-  if (!total) return
-  const intervalMs = total >= 8 ? 750 : total >= 5 ? 1050 : 1300
+  if (!total.value) return
+  const intervalMs = total.value >= 8 ? 750 : total.value >= 5 ? 1050 : 1300
   timer = setInterval(() => {
-    list.value.unshift(props.records[list.value.length])
+    const nextIdx = total.value - 1 - list.value.length
+    if (nextIdx >= 0) list.value.unshift(props.records[nextIdx])
     if (done.value) clearInterval(timer)
   }, intervalMs)
 })
