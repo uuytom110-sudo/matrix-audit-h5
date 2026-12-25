@@ -34,17 +34,51 @@ export function sanitizeIp(raw) {
   return /^[0-9a-fA-F:.]{3,45}$/.test(first) ? first : ''
 }
 
-export function isHoneypotCredential(rawInput, extraCanaries = []) {
-  if (typeof rawInput !== 'string') return false
+export function canonicalUrlPath(rawUrl = '') {
+  const s = String(rawUrl || '')
+  if (!s) return '/'
+  if (s.startsWith('http://') || s.startsWith('https://')) {
+    try {
+      const u = new URL(s)
+      return (u.pathname || '/') + (u.search || '')
+    } catch {}
+  }
+  const hashIdx = s.indexOf('#')
+  const clean = hashIdx >= 0 ? s.slice(0, hashIdx) : s
+  return clean.startsWith('/') ? clean : `/${clean}`
+}
+
+// 分级蜜罐识别：区分高危注入攻击 (injection -> 封 30 分钟 + 子网联防) 与普通演示诱饵码 (canary -> 封 5 分钟单 IP，不连坐同 Wi-Fi 子网)
+export function classifyHoneypotCredential(rawInput, extraCanaries = []) {
+  if (typeof rawInput !== 'string') return { matched: false, kind: '', banSec: 0, affectSubnet: false }
   const trimmed = rawInput.trim()
-  if (!trimmed) return false
-  if (INJECTION_TRAP_RE.test(trimmed)) return true
+  if (!trimmed) return { matched: false, kind: '', banSec: 0, affectSubnet: false }
+  if (INJECTION_TRAP_RE.test(trimmed)) {
+    return { matched: true, kind: 'injection', banSec: 1800, affectSubnet: true }
+  }
   const envCanaries = (process.env.CANARY_CODES || '')
     .split(',')
     .map(s => s.trim().toUpperCase())
     .filter(Boolean)
-  const trapSet = new Set([...DEFAULT_CANARIES, ...envCanaries, ...extraCanaries.map(s => String(s).toUpperCase())])
-  return trapSet.has(trimmed.toUpperCase())
+  const upper = trimmed.toUpperCase()
+  // 用户显式配置的 CANARY_CODES 或全 0 枚举特征码按高确信度扫描处理；DEMO-2026 / TEST-2026 等常见词按防误伤轻度档处理
+  const highConfidenceCanaries = new Set([
+    'CK-0000-0000-0000-0000-0000',
+    'SEC-0000-0000-0000-0000-0000',
+    ...envCanaries,
+    ...extraCanaries.map(s => String(s).toUpperCase())
+  ])
+  if (highConfidenceCanaries.has(upper)) {
+    return { matched: true, kind: 'scanner_canary', banSec: 1800, affectSubnet: true }
+  }
+  if (DEFAULT_CANARIES.includes(upper)) {
+    return { matched: true, kind: 'demo_canary', banSec: 300, affectSubnet: false }
+  }
+  return { matched: false, kind: '', banSec: 0, affectSubnet: false }
+}
+
+export function isHoneypotCredential(rawInput, extraCanaries = []) {
+  return classifyHoneypotCredential(rawInput, extraCanaries).matched
 }
 
 export function progressiveJitter(fails = 1) {
@@ -56,6 +90,7 @@ export function progressiveJitter(fails = 1) {
 export function createWebDefenseKit({
   store = createMemoryDefenseStore(),
   originSecret = process.env.ORIGIN_SECRET || '',
+  requireOriginSecret = process.env.REQUIRE_ORIGIN_SECRET === 'true',
   powBits = Number(process.env.POW_BITS ?? 16),
   maxPowBits = 21,
   maxPendingHandshakes = Number(process.env.MAX_PENDING_HANDSHAKES) || 4,
@@ -65,16 +100,19 @@ export function createWebDefenseKit({
   healthPaths = ['/api/health']
 } = {}) {
   const resolveOriginSecret = () => (typeof originSecret === 'function' ? originSecret() : originSecret) || ''
+  const resolveRequireOrigin = () =>
+    typeof requireOriginSecret === 'function' ? Boolean(requireOriginSecret()) : Boolean(requireOriginSecret)
   const payloadCrypto = makePayloadCrypto({ store, defaultPowBits: powBits, maxPendingPerIp: maxPendingHandshakes })
   const signing = makeRequestSigning({ redis: store.redis })
   const limiter = makeRateLimiter({ redis: store.redis, resolveIp: req => req.clientIp || req.ip || 'unknown' })
 
-  // 1. 源站防绕过 + 真实客户端 IP 与子网提取中间件
+  // 1. 源站防绕过（支持强制闭锁模式 REQUIRE_ORIGIN_SECRET=true，未配密钥直接拒绝放行）+ 真实客户端 IP 与子网提取
   function originGuard(req, res, next) {
     const expected = resolveOriginSecret()
+    const mustVerify = Boolean(expected) || resolveRequireOrigin()
     const gotSecret = req.get('x-origin-secret') || ''
     const verified = expected ? safeEqualString(gotSecret, expected) : false
-    if (expected && !healthPaths.includes(req.path) && !verified) {
+    if (mustVerify && !healthPaths.includes(req.path) && !verified) {
       return res.status(403).json({ error: 'ORIGIN_FORBIDDEN' })
     }
     const edgeIp = verified ? sanitizeIp(req.get('x-client-ip') || req.get('cf-connecting-ip')) : ''
@@ -197,7 +235,7 @@ export function createWebDefenseKit({
       res.status(consumed.reason === 'POW_INVALID' ? 403 : 401).json({ error: consumed.reason })
       return null
     }
-    const aadBase = `${req.method}\n${req.originalUrl}\n${hid}`
+    const aadBase = `${req.method.toUpperCase()}\n${canonicalUrlPath(req.originalUrl)}\n${hid}`
     try {
       const data = payloadCrypto.decryptJson(consumed.keyBuf, req.body, `REQ\n${aadBase}`)
       return { data, keyBuf: consumed.keyBuf, aadBase }
@@ -234,7 +272,7 @@ export function createWebDefenseKit({
       (req, res, next) => {
         const ts = req.get('x-timestamp') || ''
         const nonce = req.get('x-nonce') || ''
-        const aadBase = `${req.method}\n${req.originalUrl}\n${ts}\n${nonce}`
+        const aadBase = `${req.method.toUpperCase()}\n${canonicalUrlPath(req.originalUrl)}\n${ts}\n${nonce}`
         const isEnc = req.get('x-payload-enc') === 'aes-256-gcm' ||
           Boolean(req.body && typeof req.body.iv === 'string' && typeof req.body.e === 'string')
 

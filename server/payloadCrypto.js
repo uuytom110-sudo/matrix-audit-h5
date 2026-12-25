@@ -52,24 +52,31 @@ export function makePayloadCrypto({
   maxPendingPerIp = Number(process.env.MAX_PENDING_HANDSHAKES) || 4
 }) {
   function releasePending(ip) {
-    if (!ip) return
+    if (!ip || maxPendingPerIp <= 0) return
     const pKey = `hspend:${ip}`
+    if (typeof store.decr === 'function') {
+      store.decr(pKey)
+      return
+    }
     const cur = Number(store.get(pKey)) || 0
     if (cur <= 1) store.del(pKey)
     else store.set(pKey, cur - 1, HANDSHAKE_TTL_SEC)
   }
 
+  function acquirePending(ip) {
+    if (!ip || maxPendingPerIp <= 0) return true
+    const pKey = `hspend:${ip}`
+    const next = store.incr(pKey, HANDSHAKE_TTL_SEC)
+    if (next > maxPendingPerIp) {
+      releasePending(ip)
+      return false
+    }
+    return true
+  }
+
   function createHandshake(clientPubB64, clientIp = '', powBits = defaultPowBits, { ua = '' } = {}) {
     if (!clientPubB64 || typeof clientPubB64 !== 'string' || clientPubB64.length > 128) {
       return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
-    }
-
-    if (clientIp && maxPendingPerIp > 0) {
-      const pKey = `hspend:${clientIp}`
-      const pending = Number(store.get(pKey)) || 0
-      if (pending >= maxPendingPerIp) {
-        return { ok: false, status: 429, reason: 'HANDSHAKE_FLOOD', retryAfter: 30 }
-      }
     }
 
     let clientPub
@@ -80,6 +87,10 @@ export function makePayloadCrypto({
       }
     } catch {
       return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
+    }
+
+    if (!acquirePending(clientIp)) {
+      return { ok: false, status: 429, reason: 'HANDSHAKE_FLOOD', retryAfter: 30 }
     }
 
     try {
@@ -94,15 +105,11 @@ export function makePayloadCrypto({
         crypto.hkdfSync('sha256', sharedSecret, salt, Buffer.concat([HKDF_INFO_HANDSHAKE, Buffer.from(hid, 'utf8')]), 32)
       )
 
-      if (clientIp && maxPendingPerIp > 0) {
-        store.incr(`hspend:${clientIp}`, HANDSHAKE_TTL_SEC)
-      }
-
       store.set(
         `hs:${hid}`,
         {
           key: aesKey.toString('base64url'),
-          ip: clientIp || '',
+          ip: String(clientIp || ''),
           ua: hashUaFingerprint(ua),
           powSalt,
           powBits: bits
@@ -118,11 +125,12 @@ export function makePayloadCrypto({
         expiresIn: HANDSHAKE_TTL_SEC
       }
     } catch {
+      releasePending(clientIp)
       return { ok: false, status: 400, reason: 'BAD_HANDSHAKE' }
     }
   }
 
-  // 一次性原子核销握手通道 + 释放待处理配额 + 校验客户端 IP / UA 指纹与 SHA-256 算力证明
+  // 一次性原子核销握手通道 + 原子释放待处理配额 + 强制严格比对客户端 IP / UA 指纹（封死置空 UA/IP 绕过）与 SHA-256 算力证明
   function consumeHandshakeKey(hid, clientIp = '', powNonce = '', { ua = '' } = {}) {
     if (!hid || typeof hid !== 'string' || hid.length > 64) {
       return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
@@ -137,10 +145,10 @@ export function makePayloadCrypto({
     }
     releasePending(entry.ip)
 
-    if (entry.ip && clientIp && entry.ip !== clientIp) {
+    if (entry.ip && String(clientIp || '') !== entry.ip) {
       return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
     }
-    if (entry.ua && ua && entry.ua !== hashUaFingerprint(ua)) {
+    if (entry.ua && hashUaFingerprint(ua) !== entry.ua) {
       return { ok: false, reason: 'HANDSHAKE_EXPIRED' }
     }
     if (entry.powBits > 0 && !verifyPowStamp(entry.powSalt, hid, powNonce, entry.powBits)) {

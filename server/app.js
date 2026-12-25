@@ -14,7 +14,7 @@ import { rules, checkAccount } from '../src/rules.js'
 import {
   createWebDefenseKit,
   safeEqualString,
-  isHoneypotCredential,
+  classifyHoneypotCredential,
   progressiveJitter
 } from '../defense-template/server/defenseKit.js'
 
@@ -51,6 +51,7 @@ export function createApp({
   kid,
   adminPassword,
   originSecret,
+  requireOriginSecret,
   enforceEncrypted,
   customLimits
 } = {}) {
@@ -73,6 +74,8 @@ export function createApp({
 
   const getAdminPass = () => adminPassword ?? process.env.ADMIN_PASSWORD ?? ''
   const getOriginSecret = () => originSecret ?? process.env.ORIGIN_SECRET ?? ''
+  const getRequireOrigin = () =>
+    requireOriginSecret ?? (process.env.REQUIRE_ORIGIN_SECRET === 'true')
   const requireEncrypted = enforceEncrypted ?? (process.env.ENFORCE_ENCRYPTED_PAYLOAD !== 'false')
   const basePowBits = process.env.POW_BITS !== undefined ? Number(process.env.POW_BITS) : 16
   const globalAdminFailLimit = Number(process.env.GLOBAL_ADMIN_FAIL_PER_MIN) || 12
@@ -86,6 +89,7 @@ export function createApp({
   const defense = createWebDefenseKit({
     store,
     originSecret: getOriginSecret,
+    requireOriginSecret: getRequireOrigin,
     powBits: basePowBits,
     enforceEncrypted: requireEncrypted,
     defaultCsp: FRONTEND_CSP,
@@ -190,15 +194,17 @@ export function createApp({
     const authCode = rawCode.trim()
     const lookup = store.db.findEmployeeByAuthCode(authCode)
     if (!lookup.ok) {
-      // 蜜罐金丝雀诱捕：命中 SQLi/注入载荷或未启用的诱饵卡密（如 DEMO-2026），首包即封禁 30 分钟
-      if (isHoneypotCredential(authCode)) {
+      // 分级蜜罐金丝雀诱捕：注入载荷/全0扫描码封 30 分钟并联动子网；DEMO-2026 等常见演示词仅短封单 IP 5 分钟，防止连坐共用 Wi-Fi 子网
+      const trap = classifyHoneypotCredential(authCode)
+      if (trap.matched) {
         const { lockoutSec } = await limiter.tripHoneypot(ipFailKey, {
           ip: req.clientIp,
           globalScope: 'user_login',
-          banSec: 1800
+          banSec: trap.banSec,
+          affectSubnet: trap.affectSubnet
         })
         res.set('Retry-After', String(lockoutSec))
-        await alert({ type: 'HONEYPOT_TRIPPED', ip: req.clientIp, sample: authCode.slice(0, 24) })
+        await alert({ type: 'HONEYPOT_TRIPPED', kind: trap.kind, ip: req.clientIp, sample: authCode.slice(0, 24) })
         await progressiveJitter(3)
         return fail(res, 429, 'RATE_LIMITED', { retryAfter: lockoutSec })
       }

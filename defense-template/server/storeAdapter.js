@@ -51,6 +51,21 @@ export function createMemoryDefenseStore() {
     return item.val
   }
 
+  function decr(key) {
+    const item = map.get(key)
+    if (!item || item.exp <= Date.now()) {
+      map.delete(key)
+      return 0
+    }
+    const next = (Number(item.val) || 0) - 1
+    if (next <= 0) {
+      map.delete(key)
+      return 0
+    }
+    item.val = next
+    return next
+  }
+
   function expire(key, ttlSec) {
     const item = map.get(key)
     if (!item || item.exp <= Date.now()) return false
@@ -85,7 +100,7 @@ export function createMemoryDefenseStore() {
     async del(key) { return del(key) ? 1 : 0 }
   }
 
-  return { get, set, take, del, incr, expire, redis }
+  return { get, set, take, del, incr, decr, expire, redis }
 }
 
 export function createSqliteDefenseStore(sqlite) {
@@ -151,9 +166,26 @@ export function createSqliteDefenseStore(sqlite) {
     return true
   }
 
+  const decrTx = sqlite.transaction((key) => {
+    const now = Date.now()
+    const row = stmtGet.get(key)
+    if (!row || row.expires_at <= now) {
+      if (row) stmtDel.run(key)
+      return 0
+    }
+    const next = (Number(row.value) || 0) - 1
+    if (next <= 0) {
+      stmtDel.run(key)
+      return 0
+    }
+    stmtSet.run(key, String(next), row.expires_at)
+    return next
+  })
+
   function take(key) { prune(); return takeTx(key) }
   function del(key) { return stmtDel.run(key).changes > 0 }
   function incr(key, windowSec = 60) { prune(); return incrTx(key, windowSec) }
+  function decr(key) { prune(); return decrTx(key) }
   function expire(key, sec) {
     const row = stmtGet.get(key)
     if (!row || row.expires_at <= Date.now()) return false
@@ -183,5 +215,5 @@ export function createSqliteDefenseStore(sqlite) {
     async del(key) { return stmtDel.run(key).changes }
   }
 
-  return { get, set, take, del, incr, expire, redis }
+  return { get, set, take, del, incr, decr, expire, redis }
 }

@@ -114,15 +114,22 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
     }
   }
 
-  // 蜜罐诱捕即时封禁：命中 SQLi/XSS 探测载荷或未启用的金丝雀诱饵码时，首包即封禁该 IP 30 分钟并抬升子网警戒
-  async function tripHoneypot(key, { ip = '', globalScope = 'user_login', banSec = 1800 } = {}) {
+  // 蜜罐诱捕分级即时封禁：高危注入载荷首包封禁 30 分钟并抬升子网警戒；普通演示诱饵码仅短封单 IP（默认 300s）且不连坐共用 Wi-Fi 子网
+  async function tripHoneypot(key, {
+    ip = '',
+    globalScope = 'user_login',
+    banSec = 1800,
+    affectSubnet = true
+  } = {}) {
     await redis.set(`lock:${key}`, '1', 'EX', banSec)
-    const subnet = extractSubnet(ip)
-    if (subnet) {
-      const sKey = `sfail:${globalScope}:${subnet}`
-      for (let i = 0; i < 4; i++) {
-        const c = await redis.incr(sKey)
-        if (c === 1) await redis.expire(sKey, 600)
+    if (affectSubnet) {
+      const subnet = extractSubnet(ip)
+      if (subnet) {
+        const sKey = `sfail:${globalScope}:${subnet}`
+        for (let i = 0; i < 4; i++) {
+          const c = await redis.incr(sKey)
+          if (c === 1) await redis.expire(sKey, 600)
+        }
       }
     }
     if (globalScope) {

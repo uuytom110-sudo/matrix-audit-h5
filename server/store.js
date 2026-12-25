@@ -165,6 +165,27 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     return true
   }
 
+  const kvDecrTx = sqlite.transaction((key) => {
+    const now = Date.now()
+    const row = stmtKvGet.get(key)
+    if (!row || row.expires_at <= now) {
+      if (row) stmtKvDel.run(key)
+      return 0
+    }
+    const next = (Number(row.value) || 0) - 1
+    if (next <= 0) {
+      stmtKvDel.run(key)
+      return 0
+    }
+    stmtKvSet.run(key, String(next), row.expires_at)
+    return next
+  })
+
+  function decr(key) {
+    maybePrune()
+    return kvDecrTx(key)
+  }
+
   function incr(key, windowSec = 60) {
     maybePrune()
     return kvIncrTx(key, windowSec)
@@ -497,7 +518,7 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     sqlite.close()
   }
 
-  return { sqlite, redis, db, get, set, take, del, incr, expire, close, dbPath }
+  return { sqlite, redis, db, get, set, take, del, incr, decr, expire, close, dbPath }
 }
 
 function mapSession(row) {
@@ -524,6 +545,7 @@ export const set = defaultStore.set
 export const take = defaultStore.take
 export const del = defaultStore.del
 export const incr = defaultStore.incr
+export const decr = defaultStore.decr
 export const expire = defaultStore.expire
 export const redis = defaultStore.redis
 export const db = defaultStore.db

@@ -358,24 +358,59 @@ try {
     stockpileStatuses.join(', ')
   )
 
-  // 14. 蜜罐金丝雀诱饵卡密 / SQLi 载荷首包即时封禁 30 分钟 + 封禁态握手前置拦截
+  // 14. 分级蜜罐金丝雀诱捕：DEMO-2026 短封单 IP 5 分钟且不连坐同 /24 子网；SQLi 载荷封 30 分钟并联动子网警戒
   const honeyIp = '198.51.103.77'
-  const [honeySt, honeyBody, honeyHeaders] = await encryptedAuthPost('/api/auth/login', { authCode: 'DEMO-2026' }, honeyIp)
+  const [honeySt, , honeyHeaders] = await encryptedAuthPost('/api/auth/login', { authCode: 'DEMO-2026' }, honeyIp)
   const [lockedHsSt, lockedHsBody] = await reqJson('POST', '/api/auth/handshake', { pub: 'AA' }, edgeHeaders(honeyIp))
+  const demoSubnetSignals = await store.redis.get('sfail:user_login:v4:198.51.103.0/24')
   check(
-    '触碰蜜罐诱饵码 (DEMO-2026) 首包即封禁 30 分钟且封禁期内拒绝下发新握手',
-    honeySt === 429 && Number(honeyHeaders.get('retry-after')) >= 1800 &&
-    lockedHsSt === 429 && lockedHsBody.error === 'RATE_LIMITED'
+    '触碰普通演示诱饵码 (DEMO-2026) 仅短封单 IP 5 分钟且零连坐同 /24 子网',
+    honeySt === 429 && Number(honeyHeaders.get('retry-after')) === 300 &&
+    lockedHsSt === 429 && lockedHsBody.error === 'RATE_LIMITED' &&
+    !demoSubnetSignals
   )
 
-  const sqliIp = '198.51.103.88'
-  const [sqliSt] = await encryptedAuthPost('/api/auth/login', { authCode: "' OR '1'='1" }, sqliIp)
-  check('SQL 注入探测载荷触发蜜罐首包即刻 429 封禁', sqliSt === 429)
+  const sqliIp = '198.51.105.88'
+  const [sqliSt, , sqliHeaders] = await encryptedAuthPost('/api/auth/login', { authCode: "' OR '1'='1" }, sqliIp)
+  const sqliSubnetSignals = Number(await store.redis.get('sfail:user_login:v4:198.51.105.0/24')) || 0
+  check(
+    'SQL 注入探测载荷触发高危蜜罐首包封禁 30 分钟并抬升子网警戒',
+    sqliSt === 429 && Number(sqliHeaders.get('retry-after')) >= 1800 && sqliSubnetSignals >= 4
+  )
 
-  // 15. 跨节点转交握手票据被 IP / UA 上下文强绑定拦截
+  // 15. 跨节点转交或故意置空 User-Agent 绕过握手上下文绑定均被严格拦截
   const relayHs = await performOneTimeHandshake('198.51.104.10')
   const [relaySt, relayBody] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '198.51.104.11', relayHs)
-  check('分布式代理跨 IP 转交已算完的握手票据被拦截 (401 HANDSHAKE_EXPIRED)', relaySt === 401 && relayBody.error === 'HANDSHAKE_EXPIRED')
+  const uaStripIp = '198.51.104.22'
+  const ecdhUa = crypto.createECDH('prime256v1')
+  const pubUa = ecdhUa.generateKeys()
+  const [, hsUaRes] = await reqJson('POST', '/api/auth/handshake', { pub: pubUa.toString('base64url') }, {
+    ...edgeHeaders(uaStripIp),
+    'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'
+  })
+  const srvPubUa = Buffer.from(hsUaRes.srvPub, 'base64url')
+  const sharedUa = ecdhUa.computeSecret(srvPubUa)
+  const saltUa = crypto.createHash('sha256').update(Buffer.concat([pubUa, srvPubUa])).digest()
+  const hsKeyUa = Buffer.from(crypto.hkdfSync('sha256', sharedUa, saltUa, Buffer.from(`matrix-envelope-hs-v1${hsUaRes.hid}`, 'utf8'), 32))
+  const powUa = solvePowStampSync(hsUaRes.powSalt, hsUaRes.hid, hsUaRes.powBits)
+  const sealedUa = cryptoHelper.encryptJson(hsKeyUa, { authCode: card1.code }, `REQ\nPOST\n/api/auth/login\n${hsUaRes.hid}`)
+  const stripUaFetch = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...edgeHeaders(uaStripIp),
+      'User-Agent': '',
+      'X-Envelope-Id': hsUaRes.hid,
+      'X-PoW-Nonce': powUa
+    },
+    body: JSON.stringify(sealedUa)
+  })
+  const stripUaBody = await stripUaFetch.json().catch(() => ({}))
+  check(
+    '跨 IP 转交握手票据及登录时置空 User-Agent 绕过均被拦截 (401 HANDSHAKE_EXPIRED)',
+    relaySt === 401 && relayBody.error === 'HANDSHAKE_EXPIRED' &&
+    stripUaFetch.status === 401 && stripUaBody.error === 'HANDSHAKE_EXPIRED'
+  )
 
   // 16. 前端零分配 Midstate PoW 求解器与服务端验算跨端一致性基准校验
   const { solvePowStamp } = await import('../src/utils/powSolver.js')
@@ -457,6 +492,47 @@ try {
     if (recs.length > 0) { nonEmptyHit = true; break }
   }
   check('生产环境已彻底清除 empty / timeout 测试后门 (无 20s 慢速 DoS)', toSt === 200 && toMs < 1000 && nonEmptyHit, `${toMs}ms`)
+
+  // 21. 验证 REQUIRE_ORIGIN_SECRET 强制闭锁模式（忘配 ORIGIN_SECRET 时默认拒绝放行）与带 Query 参数统一签名规范
+  const closedApp = express()
+  const closedKit = createWebDefenseKit({ powBits: 10, originSecret: '', requireOriginSecret: true, enforceEncrypted: true })
+  closedApp.use(closedKit.originGuard)
+  closedApp.get('/api/health', (_, res) => res.json({ ok: true }))
+  closedApp.post('/api/auth/handshake', closedKit.handshakeHandler)
+  const closedSrv = closedApp.listen(0, '127.0.0.1')
+  await new Promise(r => closedSrv.once('listening', r))
+  const closedBase = `http://127.0.0.1:${closedSrv.address().port}`
+  const closedHealth = await fetch(closedBase + '/api/health')
+  const closedApi = await fetch(closedBase + '/api/auth/handshake', { method: 'POST' })
+  closedSrv.close()
+  check(
+    'REQUIRE_ORIGIN_SECRET=true 强制闭锁模式下即使忘配密钥也默认拒绝非健康检查直连 (403)',
+    closedHealth.status === 200 && closedApi.status === 403
+  )
+
+  const qsApp = express()
+  const qsKit = createWebDefenseKit({ powBits: 10, originSecret: '', requireOriginSecret: false, enforceEncrypted: true })
+  const qsSessions = new Map()
+  qsApp.use(qsKit.originGuard)
+  qsApp.use(express.json({ verify: (req, _, buf) => { req.rawBody = buf.toString('utf8') } }))
+  qsApp.post('/api/auth/handshake', qsKit.handshakeHandler)
+  qsApp.post('/api/auth/login', qsKit.withHandshakeEnvelope((req, res) => {
+    const sid = crypto.randomUUID(), sec = crypto.randomBytes(32).toString('base64url')
+    qsSessions.set(sid, sec)
+    res.sendEnvelope({ accessToken: sid, sessionId: sid, signingSecret: sec, expiresIn: 600 })
+  }))
+  qsApp.post(
+    '/api/demo/search',
+    (req, _, next) => { req.auth = { sid: (req.get('authorization') || '').replace('Bearer ', '') }; next() },
+    ...qsKit.protectBusinessRoute({ resolveSecret: req => qsSessions.get(req.auth.sid) }),
+    (req, res) => res.sendEnvelope({ q: req.query.tag, v: req.plainBody.v })
+  )
+  const qsSrv = qsApp.listen(0, '127.0.0.1')
+  await new Promise(r => qsSrv.once('listening', r))
+  const qsClient = createSecureApiClient({ baseUrl: `http://127.0.0.1:${qsSrv.address().port}` })
+  const qsOut = await qsClient.postEncrypted('/api/demo/search?tag=alpha&page=2#frag', { v: 42 }, { credentials: { t: '1' } })
+  qsSrv.close()
+  check('前后端带 Query 参数与 Fragment 的统一规范签名与 AAD 解密一致通过', qsOut.q === 'alpha' && qsOut.v === 42)
 } finally {
   srv.close()
   store.close()

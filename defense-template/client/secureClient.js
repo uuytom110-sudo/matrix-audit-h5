@@ -60,6 +60,20 @@ function makeNonce() {
   return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
+function canonicalPath(baseUrl, path) {
+  const combined = `${baseUrl || ''}${path || ''}`
+  if (combined.startsWith('http://') || combined.startsWith('https://')) {
+    try {
+      const u = new URL(combined)
+      return (u.pathname || '/') + (u.search || '')
+    } catch {}
+  }
+  const s = String(path || '/')
+  const hashIdx = s.indexOf('#')
+  const clean = hashIdx >= 0 ? s.slice(0, hashIdx) : s
+  return clean.startsWith('/') ? clean : `/${clean}`
+}
+
 export function createSecureApiClient({
   baseUrl = '',
   handshakePath = '/api/auth/handshake',
@@ -139,7 +153,8 @@ export function createSecureApiClient({
 
   async function handshakeRequest(path, payload, signal) {
     const hs = await oneTimeHandshake(signal)
-    const aad = `POST\n${path}\n${hs.hid}`
+    const signPath = canonicalPath(baseUrl, path)
+    const aad = `POST\n${signPath}\n${hs.hid}`
     const sealed = await seal(hs.key, payload, `REQ\n${aad}`)
     const res = await rawPost(path, nativeStringify(sealed), signal, {
       'X-Envelope-Id': hs.hid,
@@ -202,12 +217,13 @@ export function createSecureApiClient({
 
     await ensureSession(credentials, signal, credentialKey)
 
+    const signPath = canonicalPath(baseUrl, path)
     const ts = String(Date.now())
     const nonce = makeNonce()
-    const aad = `POST\n${path}\n${ts}\n${nonce}`
+    const aad = `POST\n${signPath}\n${ts}\n${nonce}`
     const sealed = await seal(session.dataKey, payloadObj, `REQ\n${aad}`)
     const bodyStr = nativeStringify(sealed)
-    const mac = await nativeSubtle.sign('HMAC', session.hmacKey, enc.encode(['POST', path, bodyStr, ts, nonce].join('\n')))
+    const mac = await nativeSubtle.sign('HMAC', session.hmacKey, enc.encode(['POST', signPath, bodyStr, ts, nonce].join('\n')))
     const sig = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
 
     try {

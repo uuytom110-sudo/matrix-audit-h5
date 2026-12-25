@@ -6,9 +6,23 @@ import crypto from 'node:crypto'
 
 const MAX_SKEW_MS = 60 * 1000 // 允许 60 秒时钟误差,超过视为重放/过期
 
+function canonicalSignPath(rawUrl = '') {
+  const s = String(rawUrl || '')
+  if (!s) return '/'
+  if (s.startsWith('http://') || s.startsWith('https://')) {
+    try {
+      const u = new URL(s)
+      return (u.pathname || '/') + (u.search || '')
+    } catch {}
+  }
+  const hashIdx = s.indexOf('#')
+  const clean = hashIdx >= 0 ? s.slice(0, hashIdx) : s
+  return clean.startsWith('/') ? clean : `/${clean}`
+}
+
 export function makeRequestSigning({ redis }) {
   function sign(secret, method, path, body, timestamp, nonce) {
-    const payload = `${method}\n${path}\n${body}\n${timestamp}\n${nonce}`
+    const payload = `${String(method).toUpperCase()}\n${canonicalSignPath(path)}\n${body}\n${timestamp}\n${nonce}`
     return crypto.createHmac('sha256', secret).update(payload).digest('hex')
   }
 
