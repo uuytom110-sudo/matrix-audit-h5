@@ -158,20 +158,43 @@ try {
   const badJsonText = await badJsonRes.text()
   check('畸形 JSON 返回干净错误且无任何堆栈路径泄露', badJsonRes.status === 400 && badJsonText === '{"error":"INVALID_JSON"}')
 
-  // 3. /admin CSP Nonce、CSRF 与密钥隔离
+  // 3. /admin 零 unsafe-inline 动态 Nonce CSP、三重加密 CSRF 与密钥隔离
   const adminPageRes = await fetch(base + '/admin', { headers: edgeHeaders() })
   const adminCsp = adminPageRes.headers.get('content-security-policy') || ''
+  const preSeedCookie = (adminPageRes.headers.get('set-cookie') || '').split(';')[0]
   const adminHtml = await adminPageRes.text()
-  check('/admin 启用动态 Nonce CSP 且零 innerHTML 注入点', adminPageRes.status === 200 && adminCsp.includes("'nonce-") && !adminHtml.includes('innerHTML'))
+  const preCsrfMatch = adminHtml.match(/<meta\s+name="csrf-token"\s+content="([^"]+)"/i)
+  const preCsrfToken = preCsrfMatch?.[1] || ''
+  check(
+    '/admin 启用脚本与样式双零 unsafe-inline 动态 Nonce CSP 且下发加密 CSRF 令牌',
+    adminPageRes.status === 200 &&
+      adminCsp.includes("script-src 'self' 'nonce-") &&
+      adminCsp.includes("style-src 'self' 'nonce-") &&
+      !adminCsp.includes('unsafe-inline') &&
+      !adminHtml.includes('innerHTML') &&
+      Boolean(preSeedCookie && preCsrfToken)
+  )
 
   const [noCsrfStatus] = await reqJson('POST', '/api/admin/login', { password: process.env.ADMIN_PASSWORD })
+  const [noTokenStatus] = await reqJson(
+    'POST',
+    '/api/admin/login',
+    { password: process.env.ADMIN_PASSWORD },
+    { 'X-Admin-Action': '1', Cookie: preSeedCookie, 'Sec-Fetch-Site': 'same-origin' }
+  )
   const [crossOriginStatus] = await reqJson(
     'POST',
     '/api/admin/login',
     { password: process.env.ADMIN_PASSWORD },
-    { 'X-Admin-Action': '1', Origin: 'https://evil-attacker.example', 'Sec-Fetch-Site': 'cross-site' }
+    {
+      'X-Admin-Action': '1',
+      'X-CSRF-Token': preCsrfToken,
+      Cookie: preSeedCookie,
+      Origin: 'https://external-site.example',
+      'Sec-Fetch-Site': 'cross-site'
+    }
   )
-  check('后台写接口 CSRF 双重防护拦截生效 (403)', noCsrfStatus === 403 && crossOriginStatus === 403)
+  check('后台写接口三重 CSRF (意图头 + Fetch Metadata + HMAC Token) 拦截生效 (403)', noCsrfStatus === 403 && noTokenStatus === 403 && crossOriginStatus === 403)
 
   const [adminLoginStatus, adminLoginBody, adminHeaders] = await reqJson(
     'POST',
@@ -179,15 +202,18 @@ try {
     { password: process.env.ADMIN_PASSWORD },
     {
       'X-Admin-Action': '1',
+      'X-CSRF-Token': preCsrfToken,
+      Cookie: preSeedCookie,
       Origin: 'https://app.example.com',
       'X-Forwarded-Host': 'origin-node.containers.example.app',
       'Sec-Fetch-Site': 'same-origin'
     }
   )
   const adminCookie = (adminHeaders.get('set-cookie') || '').split(';')[0]
+  const sessionCsrfToken = adminLoginBody.csrfToken || ''
   check(
-    '后台登录下发 HttpOnly + SameSite=Strict Cookie 且 JSON 响应不暴露明文令牌',
-    adminLoginStatus === 200 && Boolean(adminCookie) && adminLoginBody.token === undefined
+    '后台登录下发 HttpOnly + SameSite=Strict Cookie 与会话绑定 CSRF 令牌且不暴露明文 JWT',
+    adminLoginStatus === 200 && Boolean(adminCookie && sessionCsrfToken) && adminLoginBody.token === undefined
   )
 
   const forgedAdminJwt = jwt.sign({ role: 'admin', jti: crypto.randomUUID() }, process.env.SIGN_SECRET, { algorithm: 'HS256' })
@@ -200,8 +226,14 @@ try {
   })
   check('后台会话 Cookie 在异构 User-Agent 环境下被拒绝复用 (401)', uaMismatchAdminSt === 401)
 
-  // 4. 批量生成 80-bit 高熵卡密 + LIKE 通配符安全转义校验
-  const adminAuthHeaders = { Cookie: adminCookie, 'X-Admin-Action': '1' }
+  // 4. 批量生成 80-bit 高熵卡密 + 旧预登录 CSRF 令牌在登录态不可越权复用 + LIKE 通配符安全转义
+  const [stalePreCsrfSt] = await reqJson(
+    'POST',
+    '/api/admin/cards/generate',
+    { count: 1, maxUses: 1, days: 1, prefix: 'SEC' },
+    { Cookie: `${adminCookie}; ${preSeedCookie}`, 'X-Admin-Action': '1', 'X-CSRF-Token': preCsrfToken }
+  )
+  const adminAuthHeaders = { Cookie: adminCookie, 'X-Admin-Action': '1', 'X-CSRF-Token': sessionCsrfToken }
   const [genStatus, genBody] = await reqJson(
     'POST',
     '/api/admin/cards/generate',
@@ -211,8 +243,8 @@ try {
   const card1 = genBody.items?.[0]
   const [, wildcardSearchBody] = await reqJson('GET', '/api/admin/cards?search=%25', undefined, adminAuthHeaders)
   check(
-    '后台生成 80-bit 高熵卡密且搜索框 %/_ 通配符已严格转义',
-    genStatus === 201 && /^SEC(-[0-9A-F]{4}){5}$/.test(card1?.code) && (wildcardSearchBody.items || []).length === 0,
+    '后台生成 80-bit 高熵卡密、阻断跨阶段 CSRF 复用且搜索框 %/_ 通配符已严格转义',
+    stalePreCsrfSt === 403 && genStatus === 201 && /^SEC(-[0-9A-F]{4}){5}$/.test(card1?.code) && (wildcardSearchBody.items || []).length === 0,
     card1?.code
   )
 

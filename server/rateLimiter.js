@@ -1,37 +1,40 @@
-// 五维限流、C 段子网联防、指数波次全局熔断与蜜罐即时封禁核心:
-// 1. 全局级 (防分布式海量代理池跨网段并发穷举 + 连续攻击波次指数退避)
-// 2. 子网级 (/24 IPv4 & /64 IPv6 聚合统计，压制同机房/住宅代理段轮换 IP)
-// 3. IP 级 (防单源高频扫描，连续第 4 次错码当场 429 锁定)
-// 4. 账号级 (防单卡密并发滥用)
-// 5. 接口级 + 蜜罐诱捕 (触碰 SQLi/金丝雀诱饵卡密首包封禁 30 分钟)
+// 五维跨实例原子限流、RFC 4291 IPv6/IPv4 精准子网统计、指数波次熔断与分级蜜罐核心 (P1)
+// 环环相扣特性：
+// 1. 接入 networkTrust 规范化 IP 与 128-bit 完整展开的 /64 IPv6 & /24 IPv4 子网统计，封死压缩态/映射态 IP 变体绕过。
+// 2. 优先调用 store.incrWindow() 单步原子 Lua/事务计数，确保多实例共享 Redis 下零过期竞态并返回精确剩余 Retry-After。
+import { canonicalizeIp, extractCanonicalSubnet } from './networkTrust.js'
 
-export function extractSubnet(rawIp = '') {
-  const ip = String(rawIp || '').trim().toLowerCase()
-  if (!ip || ip === 'unknown' || ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') {
-    return ''
-  }
-  const v4Match = ip.replace(/^::ffff:/, '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/)
-  if (v4Match) {
-    return `v4:${v4Match[1]}.${v4Match[2]}.${v4Match[3]}.0/24`
-  }
-  if (ip.includes(':')) {
-    const parts = ip.split(':').filter(Boolean)
-    return `v6:${parts.slice(0, 4).join(':')}::/64`
-  }
-  return ''
-}
+export const extractSubnet = extractCanonicalSubnet
 
-export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.ip || 'unknown' }) {
+export function makeRateLimiter({
+  store = null,
+  redis,
+  resolveIp = req => req.clientIp || req.ip || 'unknown'
+}) {
+  const kvRedis = redis || store?.redis
+
+  async function atomicIncrWindow(key, windowSec) {
+    if (store && typeof store.incrWindow === 'function') {
+      return await store.incrWindow(key, windowSec)
+    }
+    const count = await kvRedis.incr(key)
+    if (count === 1) await kvRedis.expire(key, windowSec)
+    return { count, ttlSec: windowSec }
+  }
+
   async function hit(key, limit, windowSec) {
-    const count = await redis.incr(key)
-    if (count === 1) await redis.expire(key, windowSec)
-    return { allowed: count <= limit, count, limit, windowSec }
+    const { count, ttlSec } = await atomicIncrWindow(key, windowSec)
+    return { allowed: count <= limit, count, limit, windowSec, retryAfter: ttlSec || windowSec }
+  }
+
+  function normIpKey(rawIp) {
+    return canonicalizeIp(rawIp) || String(rawIp || 'unknown').trim()
   }
 
   function middleware({ globalLimit, perSubnet, perIp, perAccount, perRoute }) {
     return async (req, res, next) => {
-      const ip = resolveIp(req)
-      const subnet = req.clientSubnet ?? extractSubnet(ip)
+      const ip = normIpKey(resolveIp(req))
+      const subnet = req.clientSubnet ?? extractCanonicalSubnet(ip)
       const employeeId = req.auth?.sub
       const route = req.route?.path || req.path
 
@@ -46,7 +49,7 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
       const results = await Promise.all(checks)
       const blocked = results.find(r => !r.allowed)
       if (blocked) {
-        const retryAfter = blocked.windowSec || 60
+        const retryAfter = blocked.retryAfter || blocked.windowSec || 60
         res.set('Retry-After', String(retryAfter))
         return res.status(429).json({ error: 'RATE_LIMITED', retryAfter })
       }
@@ -54,7 +57,6 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
     }
   }
 
-  // 登录与后台鉴权失败退避：单 IP 阶梯锁定 + C 段子网聚合锁定 + 全局攻击波次指数熔断
   async function recordLoginFailure(key, {
     ip = '',
     globalScope = '',
@@ -62,29 +64,28 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
     subnetMaxFails = Number(process.env.SUBNET_LOGIN_FAIL_LIMIT) || 12,
     strict = false
   } = {}) {
-    const fails = await redis.incr(key)
-    if (fails === 1) await redis.expire(key, 3600)
+    const { count: fails } = await atomicIncrWindow(key, 3600)
 
     let lockoutSec = strict
       ? (fails >= 5 ? 900 : fails >= 3 ? 180 : 0)
       : (fails >= 8 ? 600 : fails >= 4 ? 90 : 0)
 
     if (lockoutSec > 0) {
-      await redis.set(`lock:${key}`, '1', 'EX', lockoutSec)
+      await kvRedis.set(`lock:${key}`, '1', 'EX', lockoutSec)
     }
 
     let subnetFails = 0
     let subnetLocked = false
-    const subnet = extractSubnet(ip)
+    const subnet = extractCanonicalSubnet(ip)
     const scopeTag = globalScope || (strict ? 'admin_login' : 'user_login')
     if (subnet) {
       const sKey = `sfail:${scopeTag}:${subnet}`
-      subnetFails = await redis.incr(sKey)
-      if (subnetFails === 1) await redis.expire(sKey, 600)
+      const subWin = await atomicIncrWindow(sKey, 600)
+      subnetFails = subWin.count
       const sThreshold = strict ? 6 : subnetMaxFails
       if (sThreshold > 0 && subnetFails >= sThreshold) {
         const sLockSec = strict ? 600 : 180
-        await redis.set(`slock:${scopeTag}:${subnet}`, '1', 'EX', sLockSec)
+        await kvRedis.set(`slock:${scopeTag}:${subnet}`, '1', 'EX', sLockSec)
         subnetLocked = true
         lockoutSec = Math.max(lockoutSec, sLockSec)
       }
@@ -93,14 +94,12 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
     let globalLocked = false
     if (globalScope && globalMaxPerMin > 0) {
       const gKey = `gfail:${globalScope}`
-      const gFails = await redis.incr(gKey)
-      if (gFails === 1) await redis.expire(gKey, 60)
+      const { count: gFails } = await atomicIncrWindow(gKey, 60)
       if (gFails >= globalMaxPerMin) {
         const wKey = `gwave:${globalScope}`
-        const wave = await redis.incr(wKey)
-        if (wave === 1) await redis.expire(wKey, 900)
+        const { count: wave } = await atomicIncrWindow(wKey, 900)
         const gLockSec = wave >= 3 ? 300 : wave === 2 ? 180 : 60
-        await redis.set(`glock:${globalScope}`, '1', 'EX', gLockSec)
+        await kvRedis.set(`glock:${globalScope}`, '1', 'EX', gLockSec)
         globalLocked = true
         lockoutSec = Math.max(lockoutSec, gLockSec)
       }
@@ -114,45 +113,41 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
     }
   }
 
-  // 蜜罐诱捕分级即时封禁：高危注入载荷首包封禁 30 分钟并抬升子网警戒；普通演示诱饵码仅短封单 IP（默认 300s）且不连坐共用 Wi-Fi 子网
   async function tripHoneypot(key, {
     ip = '',
     globalScope = 'user_login',
     banSec = 1800,
     affectSubnet = true
   } = {}) {
-    await redis.set(`lock:${key}`, '1', 'EX', banSec)
+    await kvRedis.set(`lock:${key}`, '1', 'EX', banSec)
     if (affectSubnet) {
-      const subnet = extractSubnet(ip)
+      const subnet = extractCanonicalSubnet(ip)
       if (subnet) {
         const sKey = `sfail:${globalScope}:${subnet}`
         for (let i = 0; i < 4; i++) {
-          const c = await redis.incr(sKey)
-          if (c === 1) await redis.expire(sKey, 600)
+          await atomicIncrWindow(sKey, 600)
         }
       }
     }
     if (globalScope) {
-      const gKey = `gfail:${globalScope}`
-      const c = await redis.incr(gKey)
-      if (c === 1) await redis.expire(gKey, 60)
+      await atomicIncrWindow(`gfail:${globalScope}`, 60)
     }
     return { lockoutSec: banSec, lockedNow: true }
   }
 
   async function getGlobalFailures(globalScope) {
     if (!globalScope) return 0
-    return Number(await redis.get(`gfail:${globalScope}`)) || 0
+    return Number(await kvRedis.get(`gfail:${globalScope}`)) || 0
   }
 
   async function getFailureSignals({ key = '', ip = '', globalScope = '' } = {}) {
-    const subnet = extractSubnet(ip)
+    const subnet = extractCanonicalSubnet(ip)
     const scopeTag = globalScope || 'user_login'
     const [ipRaw, subRaw, gRaw, wRaw] = await Promise.all([
-      key ? redis.get(key) : null,
-      subnet ? redis.get(`sfail:${scopeTag}:${subnet}`) : null,
-      globalScope ? redis.get(`gfail:${globalScope}`) : null,
-      globalScope ? redis.get(`gwave:${globalScope}`) : null
+      key ? kvRedis.get(key) : null,
+      subnet ? kvRedis.get(`sfail:${scopeTag}:${subnet}`) : null,
+      globalScope ? kvRedis.get(`gfail:${globalScope}`) : null,
+      globalScope ? kvRedis.get(`gwave:${globalScope}`) : null
     ])
     return {
       ipFails: Number(ipRaw) || 0,
@@ -163,17 +158,17 @@ export function makeRateLimiter({ redis, resolveIp = req => req.clientIp || req.
   }
 
   async function isLocked(key, globalScope = '', ip = '') {
-    if (key && (await redis.get(`lock:${key}`))) return true
-    const subnet = extractSubnet(ip)
+    if (key && (await kvRedis.get(`lock:${key}`))) return true
+    const subnet = extractCanonicalSubnet(ip)
     const scopeTag = globalScope || 'user_login'
-    if (subnet && (await redis.get(`slock:${scopeTag}:${subnet}`))) return true
-    if (globalScope && (await redis.get(`glock:${globalScope}`))) return true
+    if (subnet && (await kvRedis.get(`slock:${scopeTag}:${subnet}`))) return true
+    if (globalScope && (await kvRedis.get(`glock:${globalScope}`))) return true
     return false
   }
 
   async function clearLoginFailures(key) {
-    await redis.del(key)
-    await redis.del(`lock:${key}`)
+    await kvRedis.del(key)
+    await kvRedis.del(`lock:${key}`)
   }
 
   return {

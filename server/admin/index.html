@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="csrf-token" content="__CSRF_TOKEN__" />
   <title>卡密管理后台</title>
-  <style>
+  <style nonce="__CSP_NONCE__">
     :root {
       --bg: #f4f6f9;
       --card: #ffffff;
@@ -26,6 +27,16 @@
     }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     .hidden { display: none !important; }
+    .w-full { width: 100%; }
+    .mt-6 { margin-top: 6px; }
+    .m-0 { margin: 0; }
+    .mb-18 { margin-bottom: 18px; }
+    .flex-gap-8 { display: flex; gap: 8px; flex-wrap: wrap; }
+    .c-active { color: #16a34a; }
+    .c-warn { color: #d97706; }
+    .c-danger { color: #dc2626; }
+    .gen-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .text-13 { font-size: 13px; }
     .container { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
     .login-wrap {
       min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -38,6 +49,7 @@
     h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
     h2 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
     .sub { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+    .sub.m-0 { margin: 0; }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
     input, select {
       width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--border);
@@ -114,7 +126,7 @@
       <label for="adminPass">管理员密码</label>
       <input id="adminPass" type="password" placeholder="请输入管理密码" autocomplete="current-password" required />
       <p id="loginErr" class="err"></p>
-      <button type="submit" id="loginBtn" class="btn-primary" style="width:100%;margin-top:6px;">登录后台</button>
+      <button type="submit" id="loginBtn" class="btn-primary w-full mt-6">登录后台</button>
     </form>
   </section>
 
@@ -122,23 +134,24 @@
     <div class="topbar">
       <div>
         <h1>卡密管理中心</h1>
-        <p class="sub" style="margin:0;">SQLite 持久化 · 批量生成 / 启停 / 核销监控</p>
+        <p class="sub m-0">SQLite 持久化 · 批量生成 / 启停 / 核销监控</p>
       </div>
-      <div style="display:flex;gap:8px;">
+      <div class="flex-gap-8">
         <button id="refreshBtn" class="btn-ghost" type="button">刷新列表</button>
+        <button id="revokeAllBtn" class="btn-ghost" type="button">吊销全部会话</button>
         <button id="logoutBtn" class="btn-danger" type="button">退出登录</button>
       </div>
     </div>
 
     <div class="stats">
       <div class="stat-box"><div class="stat-label">卡密总数</div><div id="stTotal" class="stat-val mono">0</div></div>
-      <div class="stat-box"><div class="stat-label">有效 (ACTIVE)</div><div id="stActive" class="stat-val mono" style="color:#16a34a;">0</div></div>
-      <div class="stat-box"><div class="stat-label">已用尽 (EXHAUSTED)</div><div id="stExhausted" class="stat-val mono" style="color:#d97706;">0</div></div>
-      <div class="stat-box"><div class="stat-label">已禁用 (DISABLED)</div><div id="stDisabled" class="stat-val mono" style="color:#dc2626;">0</div></div>
+      <div class="stat-box"><div class="stat-label">有效 (ACTIVE)</div><div id="stActive" class="stat-val mono c-active">0</div></div>
+      <div class="stat-box"><div class="stat-label">已用尽 (EXHAUSTED)</div><div id="stExhausted" class="stat-val mono c-warn">0</div></div>
+      <div class="stat-box"><div class="stat-label">已禁用 (DISABLED)</div><div id="stDisabled" class="stat-val mono c-danger">0</div></div>
       <div class="stat-box"><div class="stat-label">累计核销次数</div><div id="stUsed" class="stat-val mono">0</div></div>
     </div>
 
-    <section class="card" style="margin-bottom:18px;">
+    <section class="card mb-18">
       <h2>一键批量生成卡密</h2>
       <form id="genForm" class="gen-grid">
         <div>
@@ -158,12 +171,12 @@
           <input id="genPrefix" type="text" maxlength="8" value="CK" />
         </div>
         <div>
-          <button id="genBtn" type="submit" class="btn-accent" style="width:100%;">批量生成</button>
+          <button id="genBtn" type="submit" class="btn-accent w-full">批量生成</button>
         </div>
       </form>
       <div id="genResult" class="gen-out hidden">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <strong id="genSummary" style="font-size:13px;"></strong>
+        <div class="gen-head">
+          <strong id="genSummary" class="text-13"></strong>
           <button id="copyAllBtn" type="button" class="btn-primary btn-sm">一键复制全部</button>
         </div>
         <textarea id="genCodes" class="mono" readonly></textarea>
@@ -181,7 +194,7 @@
             <option value="DISABLED">已禁用 (DISABLED)</option>
           </select>
         </div>
-        <span id="listCount" class="sub" style="margin:0;">共 0 条</span>
+        <span id="listCount" class="sub m-0">共 0 条</span>
       </div>
 
       <div class="table-wrap">
@@ -209,6 +222,7 @@
 
   <script nonce="__CSP_NONCE__">
     const $ = id => document.getElementById(id)
+    let csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || ''
     let toastTimer
 
     function toast(msg) {
@@ -243,14 +257,18 @@
     async function api(url, opts = {}) {
       const res = await fetch(url, {
         credentials: 'same-origin',
+        ...opts,
         headers: {
           'Content-Type': 'application/json',
           'X-Admin-Action': '1',
+          'X-CSRF-Token': csrfToken,
           ...(opts.headers || {})
-        },
-        ...opts
+        }
       })
       const data = await res.json().catch(() => ({}))
+      if (typeof data.csrfToken === 'string' && data.csrfToken) {
+        csrfToken = data.csrfToken
+      }
       if (!res.ok) {
         if (res.status === 401) showLogin()
         throw new Error(data.error || `HTTP ${res.status}`)
@@ -395,7 +413,7 @@
           INVALID_ADMIN_PASSWORD: '管理员密码错误',
           ADMIN_NOT_CONFIGURED: '服务端未配置 ADMIN_PASSWORD 环境变量',
           RATE_LIMITED: '尝试次数过多，请稍后再试',
-          CSRF_BLOCKED: '安全校验失败，请刷新页面重试'
+          CSRF_BLOCKED: '安全校验令牌已过期，请刷新页面后重试'
         }
         $('loginErr').textContent = map[err.message] || '登录失败：' + err.message
       } finally {
@@ -407,6 +425,13 @@
       await api('/api/admin/logout', { method: 'POST' }).catch(() => {})
       showLogin()
       toast('已退出登录')
+    })
+
+    $('revokeAllBtn').addEventListener('click', async () => {
+      if (!confirm('确认立即吊销所有终端上的管理员登录会话？')) return
+      await api('/api/admin/sessions/revoke-all', { method: 'POST' }).catch(() => {})
+      showLogin()
+      toast('已全局吊销所有后台会话')
     })
 
     $('refreshBtn').addEventListener('click', () => loadCards().then(() => toast('列表已刷新')))

@@ -181,6 +181,57 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     return next
   })
 
+  const kvIncrWindowTx = sqlite.transaction((key, windowSec) => {
+    const now = Date.now()
+    const row = stmtKvGet.get(key)
+    if (!row || row.expires_at <= now) {
+      const exp = now + windowSec * 1000
+      stmtKvSet.run(key, '1', exp)
+      return { count: 1, ttlSec: windowSec }
+    }
+    const next = (Number(row.value) || 0) + 1
+    stmtKvSet.run(key, String(next), row.expires_at)
+    return { count: next, ttlSec: Math.max(1, Math.ceil((row.expires_at - now) / 1000)) }
+  })
+
+  const kvAcquireQuotaTx = sqlite.transaction((key, maxLimit, ttlSec) => {
+    const now = Date.now()
+    const row = stmtKvGet.get(key)
+    const active = row && row.expires_at > now
+    const cur = active ? (Number(row.value) || 0) : 0
+    if (cur >= maxLimit) {
+      const ttl = active ? Math.max(1, Math.ceil((row.expires_at - now) / 1000)) : ttlSec
+      return { ok: false, count: cur, ttlSec: ttl }
+    }
+    if (!active) {
+      stmtKvSet.run(key, '1', now + ttlSec * 1000)
+      return { ok: true, count: 1, ttlSec }
+    }
+    const next = cur + 1
+    stmtKvSet.run(key, String(next), row.expires_at)
+    return { ok: true, count: next, ttlSec: Math.max(1, Math.ceil((row.expires_at - now) / 1000)) }
+  })
+
+  function setNx(key, value, ttlMs = 60000) {
+    maybePrune()
+    return kvSetNxTx(key, value, ttlMs)
+  }
+
+  function incrWindow(key, windowSec = 60) {
+    maybePrune()
+    return kvIncrWindowTx(key, windowSec)
+  }
+
+  function acquireQuota(key, maxLimit, ttlSec = 60) {
+    maybePrune()
+    return kvAcquireQuotaTx(key, maxLimit, ttlSec)
+  }
+
+  function releaseQuota(key) {
+    maybePrune()
+    return kvDecrTx(key)
+  }
+
   function decr(key) {
     maybePrune()
     return kvDecrTx(key)
@@ -519,7 +570,10 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     sqlite.close()
   }
 
-  return { sqlite, redis, db, get, set, take, del, incr, decr, expire, close, dbPath }
+  return {
+    mode: 'sqlite',
+    sqlite, redis, db, get, set, take, del, setNx, incrWindow, acquireQuota, releaseQuota, incr, decr, expire, close, dbPath
+  }
 }
 
 function mapSession(row) {

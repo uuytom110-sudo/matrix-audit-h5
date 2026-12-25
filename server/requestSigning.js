@@ -1,32 +1,27 @@
-// 请求签名 + 防重放
-// 前端在"换码/登录"成功后拿到 { accessToken, signingSecret },
-// signingSecret 只在这一次登录响应里下发、绑定到这个 session。
-// 之后每个请求都带 X-Timestamp / X-Nonce / X-Signature 三个头。
+// 请求签名 + 跨实例原子 Nonce 防重放 (P1)
+// 1. 统一规范化签名路径 (Method 大写 + pathname + search，剥离域名与 fragment)。
+// 2. 严格校验 64 位十六进制 HMAC-SHA256 签名，通过后调用 store.setNx 原子抢占 Nonce（按会话密钥摘要域隔离防碰撞）。
 import crypto from 'node:crypto'
+import { canonicalUrlPath } from './networkTrust.js'
 
-const MAX_SKEW_MS = 60 * 1000 // 允许 60 秒时钟误差,超过视为重放/过期
+const MAX_SKEW_MS = 60 * 1000
 
-function canonicalSignPath(rawUrl = '') {
-  const s = String(rawUrl || '')
-  if (!s) return '/'
-  if (s.startsWith('http://') || s.startsWith('https://')) {
-    try {
-      const u = new URL(s)
-      return (u.pathname || '/') + (u.search || '')
-    } catch {}
-  }
-  const hashIdx = s.indexOf('#')
-  const clean = hashIdx >= 0 ? s.slice(0, hashIdx) : s
-  return clean.startsWith('/') ? clean : `/${clean}`
-}
+export function makeRequestSigning({ store = null, redis }) {
+  const kvRedis = redis || store?.redis
 
-export function makeRequestSigning({ redis }) {
   function sign(secret, method, path, body, timestamp, nonce) {
-    const payload = `${String(method).toUpperCase()}\n${canonicalSignPath(path)}\n${body}\n${timestamp}\n${nonce}`
+    const payload = `${String(method).toUpperCase()}\n${canonicalUrlPath(path)}\n${body}\n${timestamp}\n${nonce}`
     return crypto.createHmac('sha256', secret).update(payload).digest('hex')
   }
 
-  // Express 中间件: 先校验时间戳和签名，通过后再原子写入 nonce，避免伪造请求消耗合法 nonce
+  async function claimNonceAtomically(nonceKey, ttlMs) {
+    if (store && typeof store.setNx === 'function') {
+      return Boolean(await store.setNx(nonceKey, '1', ttlMs))
+    }
+    const ok = await kvRedis.set(nonceKey, '1', 'PX', ttlMs, 'NX')
+    return Boolean(ok)
+  }
+
   function middleware({ resolveSecret }) {
     return async (req, res, next) => {
       const tsHeader = req.header('X-Timestamp')
@@ -44,12 +39,13 @@ export function makeRequestSigning({ redis }) {
       if (!secret) return res.status(401).json({ error: 'NO_SESSION' })
 
       const expected = sign(secret, req.method, req.originalUrl, rawBody(req), tsHeader, nonce)
-      if (!timingSafeEqualHex(expected, sig)) {
+      if (!timingSafeEqualHex64(expected, sig)) {
         return res.status(401).json({ error: 'BAD_SIGNATURE' })
       }
 
-      const nonceKey = `nonce:${nonce}`
-      const isNew = await redis.set(nonceKey, '1', 'PX', MAX_SKEW_MS * 2, 'NX')
+      const scopeTag = crypto.createHash('sha256').update(String(secret)).digest('hex').slice(0, 12)
+      const nonceKey = `nonce:${scopeTag}:${nonce}`
+      const isNew = await claimNonceAtomically(nonceKey, MAX_SKEW_MS * 2)
       if (!isNew) return res.status(401).json({ error: 'REPLAYED_REQUEST' })
       next()
     }
@@ -64,8 +60,8 @@ function rawBody(req) {
   return JSON.stringify(req.body || {})
 }
 
-function timingSafeEqualHex(expectedHex, receivedHex) {
-  if (!/^[0-9a-f]+$/i.test(receivedHex)) return false
+function timingSafeEqualHex64(expectedHex, receivedHex) {
+  if (typeof receivedHex !== 'string' || !/^[0-9a-f]{64}$/i.test(receivedHex)) return false
   const ba = Buffer.from(expectedHex, 'hex')
   const bb = Buffer.from(receivedHex, 'hex')
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb)
