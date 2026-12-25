@@ -341,8 +341,9 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
       params.push(status)
     }
     if (search && search.trim()) {
-      where.push('code LIKE ?')
-      params.push(`%${search.trim()}%`)
+      const escaped = search.trim().replace(/[\\%_]/g, '\\$&')
+      where.push("code LIKE ? ESCAPE '\\'")
+      params.push(`%${escaped}%`)
     }
     const sql = `SELECT * FROM card_keys ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`
     params.push(Math.min(1000, Math.max(1, Number(limit) || 500)))
@@ -386,7 +387,7 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   `)
   const stmtFindByHash = sqlite.prepare('SELECT * FROM refresh_sessions WHERE refresh_hash = ?')
   const stmtFindSession = sqlite.prepare('SELECT * FROM refresh_sessions WHERE session_id = ?')
-  const stmtRevokeSession = sqlite.prepare('UPDATE refresh_sessions SET revoked = 1 WHERE session_id = ?')
+  const stmtRevokeSession = sqlite.prepare('UPDATE refresh_sessions SET revoked = 1 WHERE session_id = ? AND revoked = 0')
   const stmtRevokeFamily = sqlite.prepare('UPDATE refresh_sessions SET revoked = 1 WHERE family_id = ?')
   const stmtRevokeAllEmp = sqlite.prepare('UPDATE refresh_sessions SET revoked = 1 WHERE employee_id = ?')
   const stmtCountActive = sqlite.prepare(`

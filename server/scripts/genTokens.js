@@ -63,7 +63,7 @@ try {
     ...created.map(t => t.code)
   ]
   fs.mkdirSync(path.dirname(args.out), { recursive: true })
-  fs.writeFileSync(args.out, lines.join('\n') + '\n', 'utf8')
+  fs.writeFileSync(args.out, lines.join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
 
   console.log(`成功生成 ${created.length} 张卡密 (card_keys)`)
   console.log(`数据库: ${store.dbPath}`)

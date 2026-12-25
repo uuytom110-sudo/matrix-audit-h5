@@ -1,18 +1,19 @@
-// 令牌签发、校验、轮换、吊销
+// 令牌签发、校验、原子轮换与吊销（零敏感凭证写入 JWT 明文段）
 import jwt from 'jsonwebtoken'
 import crypto from 'node:crypto'
 
 const ACCESS_TTL = Number(process.env.ACCESS_TTL_SEC) || 10 * 60          // access token 默认 10 分钟
-const REFRESH_TTL = Number(process.env.REFRESH_TTL_SEC) || 7 * 24 * 3600  // refresh token 默认 7 天（一次性轮换）
+const REFRESH_TTL = Number(process.env.REFRESH_TTL_SEC) || 7 * 24 * 3600  // refresh token 默认 7 天（一次性原子轮换）
 
 export function makeTokenService({ db, signingKey, kid = 'v1' }) {
   function issueTokens(employeeId, scope = 'query', meta = {}) {
     const sessionId = crypto.randomUUID()
-    const familyId = meta.familyId || sessionId // 轮换时保持 familyId 不变
+    const familyId = meta.familyId || sessionId
     const signingSecret = meta.signingSecret || crypto.randomBytes(32).toString('base64url')
     const tokenCode = meta.tokenCode || ''
+    // JWT Payload 仅携带会话标识，不写入原始卡密，防止 HTTP Authorization 头 Base64 解码泄露卡密
     const accessToken = jwt.sign(
-      { sub: employeeId, scope, sid: sessionId, fid: familyId, tc: tokenCode },
+      { sub: employeeId, scope, sid: sessionId, fid: familyId },
       signingKey,
       { expiresIn: ACCESS_TTL, algorithm: 'HS256', keyid: kid }
     )
@@ -29,8 +30,7 @@ export function makeTokenService({ db, signingKey, kid = 'v1' }) {
       createdAt: Date.now(),
       expiresAt: Date.now() + REFRESH_TTL * 1000,
       ip: meta.ip || '',
-      userAgent: meta.userAgent || '',
-      revoked: false
+      userAgent: meta.userAgent || ''
     })
     return { accessToken, refreshToken, expiresIn: ACCESS_TTL, signingSecret, sessionId, familyId }
   }
@@ -47,8 +47,7 @@ export function makeTokenService({ db, signingKey, kid = 'v1' }) {
     }
   }
 
-  // 轮换: 每次刷新都换一个新 refreshToken，旧的立即作废。
-  // 如果已作废的 refreshToken 再次被使用，整条会话家族 (familyId) 全部吊销
+  // 一次性原子轮换：仅首个请求可将 revoked 从 0 更新为 1；并发重放或关联卡密已失效时立即吊销会话家族
   async function rotateRefreshToken(oldRefreshToken, meta = {}) {
     if (!oldRefreshToken || typeof oldRefreshToken !== 'string') {
       return { ok: false, reason: 'SESSION_EXPIRED' }
@@ -60,11 +59,25 @@ export function makeTokenService({ db, signingKey, kid = 'v1' }) {
       await db.revokeFamily(session.familyId)
       return { ok: false, reason: 'REUSE_DETECTED', familyId: session.familyId, employeeId: session.employeeId }
     }
-    await db.revokeSession(session.sessionId)
+
+    const revokedChanges = await db.revokeSession(session.sessionId)
+    if (revokedChanges !== 1) {
+      await db.revokeFamily(session.familyId)
+      return { ok: false, reason: 'REUSE_DETECTED', familyId: session.familyId, employeeId: session.employeeId }
+    }
+
+    if (typeof db.validateCardKey === 'function' && session.cardCode) {
+      const cardCheck = db.validateCardKey(session.cardCode)
+      if (!cardCheck.ok) {
+        await db.revokeFamily(session.familyId)
+        return { ok: false, reason: cardCheck.reason || 'SESSION_EXPIRED' }
+      }
+    }
+
     const issued = issueTokens(session.employeeId, session.scope, {
       ...meta,
       familyId: session.familyId,
-      tokenCode: session.tokenCode,
+      tokenCode: session.cardCode || session.tokenCode,
       signingSecret: session.signingSecret
     })
     return { ok: true, ...issued }

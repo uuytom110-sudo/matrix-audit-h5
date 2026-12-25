@@ -185,13 +185,22 @@ try {
     }
   )
   const adminCookie = (adminHeaders.get('set-cookie') || '').split(';')[0]
-  check('后台登录成功并下发 HttpOnly + SameSite=Strict Cookie', adminLoginStatus === 200 && Boolean(adminCookie))
+  check(
+    '后台登录下发 HttpOnly + SameSite=Strict Cookie 且 JSON 响应不暴露明文令牌',
+    adminLoginStatus === 200 && Boolean(adminCookie) && adminLoginBody.token === undefined
+  )
 
   const forgedAdminJwt = jwt.sign({ role: 'admin', jti: crypto.randomUUID() }, process.env.SIGN_SECRET, { algorithm: 'HS256' })
   const [forgedStatus] = await reqJson('GET', '/api/admin/cards', undefined, { Authorization: `Bearer ${forgedAdminJwt}` })
   check('用户密钥无法伪造管理员令牌 (密钥隔离生效)', forgedStatus === 401)
 
-  // 4. 批量生成 80-bit 高熵卡密
+  const [uaMismatchAdminSt] = await reqJson('GET', '/api/admin/cards', undefined, {
+    Cookie: adminCookie,
+    'User-Agent': 'DifferentClient/9.9'
+  })
+  check('后台会话 Cookie 在异构 User-Agent 环境下被拒绝复用 (401)', uaMismatchAdminSt === 401)
+
+  // 4. 批量生成 80-bit 高熵卡密 + LIKE 通配符安全转义校验
   const adminAuthHeaders = { Cookie: adminCookie, 'X-Admin-Action': '1' }
   const [genStatus, genBody] = await reqJson(
     'POST',
@@ -200,7 +209,12 @@ try {
     adminAuthHeaders
   )
   const card1 = genBody.items?.[0]
-  check('后台生成 80-bit 高熵卡密 (20 位十六进制随机段)', genStatus === 201 && /^SEC(-[0-9A-F]{4}){5}$/.test(card1?.code), card1?.code)
+  const [, wildcardSearchBody] = await reqJson('GET', '/api/admin/cards?search=%25', undefined, adminAuthHeaders)
+  check(
+    '后台生成 80-bit 高熵卡密且搜索框 %/_ 通配符已严格转义',
+    genStatus === 201 && /^SEC(-[0-9A-F]{4}){5}$/.test(card1?.code) && (wildcardSearchBody.items || []).length === 0,
+    card1?.code
+  )
 
   // 5. 针对性防爆破校验：伪造 PoW 拦截 + 3 线程并发复用同一握手 hid 被一次性销毁拦截
   const [badPowSt, badPowBody] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code }, '203.0.113.10', null, true)
@@ -216,14 +230,19 @@ try {
   const expiredCount = reuseResults.filter(r => r[0] === 401 && r[1]?.error === 'HANDSHAKE_EXPIRED').length
   check('3 线程并发复用同一握手密钥仅 1 个通过、其余 2 个立即失效 (封死复用 hid 爆破)', okCount === 1 && expiredCount === 2)
 
-  // 6. 正常密文登录 + 密文查询 + 20 线程高并发核销最后 1 次卡密零竞态测试
+  // 6. 正常密文登录（校验 JWT 明文段不含卡密）+ 密文查询 + 高并发核销最后 1 次卡密零竞态测试
   const [encLoginSt, s1, , loginWireEncrypted] = await encryptedAuthPost('/api/auth/login', { authCode: card1.code })
-  check('一次性 ECDH + PoW + 密文登录成功', encLoginSt === 200 && loginWireEncrypted && Boolean(s1.accessToken))
+  const decodedClaims = jwt.decode(s1.accessToken) || {}
+  const jwtNoCardLeak = !decodedClaims.tc && !JSON.stringify(decodedClaims).includes(card1.code)
+  check(
+    '一次性 ECDH + PoW + 密文登录成功且 JWT 载荷零卡密明文泄露',
+    encLoginSt === 200 && loginWireEncrypted && Boolean(s1.accessToken) && jwtNoCardLeak
+  )
 
   const [q1St, q1Body, queryWireEncrypted] = await encryptedSignedQuery(s1, 'wechat', 'wx_test_808', { nonce: 'enc-n1' })
   check('密文签名查询成功且剩余次数扣为 1', q1St === 200 && queryWireEncrypted && q1Body.remainingUses === 1)
 
-  // 创建一张仅剩 1 次可用次数 + 高限流配额的专门竞态测试卡，开启 12 并发同时抢扣最后 1 次
+  // 创建一张仅剩 1 次可用次数的专门竞态测试卡，开启并发同时抢扣最后 1 次
   const [raceCard] = store.db.createCardKeys({ count: 1, maxUses: 1, days: 7, prefix: 'RACE' })
   const [, raceSess] = await encryptedAuthPost('/api/auth/login', { authCode: raceCard.code }, '203.0.113.55')
   const raceResponses = await Promise.all(
@@ -234,9 +253,10 @@ try {
   const raceSuccess = raceResponses.filter(r => r[0] === 200).length
   const raceExhausted = raceResponses.filter(r => r[0] === 403 && r[1]?.error === 'TOKEN_EXHAUSTED').length
   const finalRaceRow = store.db.findCardKey(raceCard.code)
+  const [exhaustedRefreshSt] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: raceSess.refreshToken }, '203.0.113.55')
   check(
-    '多线程并发抢扣单次卡密零超扣竞态 (used_count 严格等于 1)',
-    raceSuccess === 1 && raceExhausted === 4 && finalRaceRow.used_count === 1 && finalRaceRow.status === 'EXHAUSTED'
+    '多线程并发抢扣单次卡密零超扣且耗尽后禁止通过 Refresh 续签新令牌',
+    raceSuccess === 1 && raceExhausted === 4 && finalRaceRow.used_count === 1 && finalRaceRow.status === 'EXHAUSTED' && exhaustedRefreshSt === 401
   )
 
   // 7. 密文篡改、错误签名、重放拦截与 Refresh 复用吊销
@@ -255,7 +275,7 @@ try {
   const [r3St] = await encryptedAuthPost('/api/auth/refresh', { refreshToken: r1.refreshToken })
   check('密文 Refresh 轮换正常且复用触发整条家族吊销', r1St === 200 && r2St === 401 && r3St === 401)
 
-  // 8. 连续第 4 次失败当场返回 429（修复“连续 5 次 login 未触发 429”）
+  // 8. 连续第 4 次失败当场返回 429
   const bruteIp = '198.51.100.88'
   const bruteStatuses = []
   for (let i = 0; i < 4; i++) {
@@ -264,7 +284,7 @@ try {
   }
   check('连续第 4 次错码当场触发 429 锁定 (不再允许连续 5 次无 429)', bruteStatuses[3] === 429, bruteStatuses.join(','))
 
-  // 9. 模拟代理池轮换不同 IP 持续爆破：触发动态 PoW 难度自动升级 + 全局跨 IP 429 熔断（含握手层前置拦截）
+  // 9. 多节点轮换 IP 高频试探：触发动态 PoW 难度自动升级 + 全局跨网段 429 熔断
   let sawElevatedPow = false
   let sawGlobalLock = false
   for (let i = 0; i < 16; i++) {
@@ -279,19 +299,18 @@ try {
   }
   const [globalHsBlockSt] = await reqJson('POST', '/api/auth/handshake', { pub: 'AA' }, edgeHeaders('203.0.199.99'))
   check(
-    '代理池轮换 IP 爆破触发动态算力难度飙升与全局跨网段 429 熔断',
+    '多节点轮换 IP 试探触发动态算力难度抬升与全局跨网段 429 熔断',
     sawElevatedPow && sawGlobalLock && globalHsBlockSt === 429
   )
-  // 验证完毕后解除全局熔断锁，继续后续单点蜜罐与配额测试
   await store.redis.del('glock:user_login')
   await store.redis.del('gfail:user_login')
   await store.redis.del('gwave:user_login')
 
   // 10. 后台登出服务端即时吊销
-  const savedAdminToken = adminLoginBody.token
+  const savedAdminToken = decodeURIComponent(adminCookie.split('=').slice(1).join('='))
   await reqJson('POST', '/api/admin/logout', {}, adminAuthHeaders)
   const [afterLogoutSt] = await reqJson('GET', '/api/admin/cards', undefined, { Authorization: `Bearer ${savedAdminToken}` })
-  check('后台登出后原 JWT 服务端即时吊销失效 (401)', afterLogoutSt === 401)
+  check('后台登出后原 Cookie 令牌服务端即时吊销失效 (401)', afterLogoutSt === 401)
 
   // 11. 验证提取的可复用防御模板 (defense-template) 在独立 Express + WebCrypto 客户端下开箱即用
   const { createWebDefenseKit } = await import('../defense-template/server/defenseKit.js')

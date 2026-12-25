@@ -11,6 +11,7 @@ import { limits } from './rateLimiter.js'
 import { makeRiskControl } from './riskControl.js'
 import { generateReportRecords } from './mockEngine.js'
 import { rules, checkAccount } from '../src/rules.js'
+import { hashUaFingerprint } from './payloadCrypto.js'
 import {
   createWebDefenseKit,
   safeEqualString,
@@ -146,7 +147,11 @@ export function createApp({
     if (!rawToken || rawToken.length > 1024) return fail(res, 401, 'ADMIN_UNAUTHORIZED')
     try {
       const payload = jwt.verify(rawToken, adminJwtKey, { algorithms: ['HS256'] })
-      if (payload?.role !== 'admin' || !payload?.jti || !store.get(`admin:sess:${payload.jti}`)) {
+      const savedSess = payload?.role === 'admin' && payload?.jti ? store.get(`admin:sess:${payload.jti}`) : null
+      if (!savedSess) {
+        return fail(res, 401, 'ADMIN_UNAUTHORIZED')
+      }
+      if (savedSess.ua && hashUaFingerprint(req.get('user-agent') || '') !== savedSess.ua) {
         return fail(res, 401, 'ADMIN_UNAUTHORIZED')
       }
       req.admin = payload
@@ -295,7 +300,7 @@ export function createApp({
       const rawClean = account.trim()
       const cleanAccount = rules[platform]?.lower ? rawClean.toLowerCase() : rawClean
       const employeeId = req.auth.sub
-      const cardCode = req.session?.cardCode || req.auth?.tc || ''
+      const cardCode = req.session?.cardCode || ''
 
       const consumed = store.db.consumeCardKey(cardCode)
       if (!consumed.ok) {
@@ -323,7 +328,8 @@ export function createApp({
               account: cleanAccount,
               remainingUses: consumed.remainingUses,
               ip: req.clientIp
-            }) + '\n'
+            }) + '\n',
+            { mode: 0o600 }
           )
         }
       } catch {
@@ -385,7 +391,11 @@ export function createApp({
 
     const ttlSec = 12 * 3600
     const jti = crypto.randomUUID()
-    store.set(`admin:sess:${jti}`, { ip: req.clientIp, at: Date.now() }, ttlSec)
+    store.set(
+      `admin:sess:${jti}`,
+      { ip: req.clientIp, ua: hashUaFingerprint(req.get('user-agent') || ''), at: Date.now() },
+      ttlSec
+    )
 
     const token = jwt.sign({ role: 'admin', jti }, adminJwtKey, {
       expiresIn: ttlSec,
@@ -397,7 +407,8 @@ export function createApp({
       'Set-Cookie',
       `admin_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttlSec}${isSecure ? '; Secure' : ''}`
     )
-    res.json({ ok: true, token, expiresIn: ttlSec })
+    // 严格通过 HttpOnly Cookie 下发管理员令牌，不在 JSON 响应体中回传明文 token
+    res.json({ ok: true, expiresIn: ttlSec })
   })
 
   app.post('/api/admin/logout', requireAdminCsrf, (req, res) => {
@@ -466,7 +477,7 @@ export function createApp({
 
   // ==================== 生产静态资源托管与 SPA 回退 ====================
   if (fs.existsSync(DIST_DIR)) {
-    app.use(express.static(DIST_DIR, { maxAge: '1h', index: false }))
+    app.use(express.static(DIST_DIR, { maxAge: '1h', index: false, dotfiles: 'deny' }))
     app.get('/{*splat}', (req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/admin')) return next()
       res.sendFile(path.join(DIST_DIR, 'index.html'))
