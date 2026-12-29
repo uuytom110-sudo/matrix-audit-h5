@@ -83,9 +83,9 @@
         <button id="btnLayout" type="button" class="btn">版式：手机长图</button>
         <button id="btnEdit" type="button" class="btn">点击改字：关</button>
         <button id="btnAdd" type="button" class="btn">+ 加一条记录</button>
-        <button id="btnShuffle" type="button" class="btn">随机换工单</button>
+        <button id="btnShuffle" type="button" class="btn">更换记录</button>
         <button id="btnZero" type="button" class="btn">0条无异常版</button>
-        <button id="btnExport" type="button" class="btn btn-primary">导出 PDF / 长图</button>
+        <button id="btnExport" type="button" class="btn btn-primary">导出文件</button>
       </div>
     </div>
   </div>
@@ -95,18 +95,18 @@
     <div class="modal-box">
       <div class="modal-head">
         <div>
-          <div style="font-size:14px;font-weight:700">已生成标准 PDF 档案与高清长图</div>
-          <div style="font-size:11px;color:#64748b">支持下载 PDF、系统文件分享或手机长按图片保存</div>
+          <div style="font-size:14px;font-weight:700">文件已生成</div>
+          <div style="font-size:11px;color:#64748b">可下载 PDF，或长按图片保存</div>
         </div>
         <button id="btnCloseModal" type="button" class="btn" style="padding:3px 9px">×</button>
       </div>
       <div class="modal-btns">
         <a id="linkDownloadPdf" href="#" download="report.pdf" class="btn btn-primary">下载 PDF 文件</a>
         <button id="btnSharePdf" type="button" class="btn btn-green" style="display:none">系统分享 / 存手机文件</button>
-        <a id="linkDownloadPng" href="#" download="report.png" class="btn">下载高清长图</a>
+        <a id="linkDownloadPng" href="#" download="report.png" class="btn">下载图片</a>
       </div>
       <div class="modal-body">
-        <div style="font-size:11px;color:#334155;margin-bottom:8px;font-weight:600">手机端可直接长按下方报告单图片保存到相册：</div>
+        <div style="font-size:11px;color:#334155;margin-bottom:8px;font-weight:600">手机端可长按下方图片保存：</div>
         <img id="previewImg" alt="核查报告单高清长图" />
       </div>
     </div>
@@ -118,8 +118,8 @@
       <div class="paper-body">
         <div class="top-bar num">
           <div>
-            <span class="level-tag">内部受控 · L2</span>
-            <span id="docCenter" data-edit="1">微信平台安全风控合规同步中心</span>
+            <span class="level-tag">内部资料</span>
+            <span id="docCenter" data-edit="1">微信平台安全风控合规管理中心</span>
           </div>
           <div class="mono">
             档案号：<strong id="docSerial" data-edit="1" style="color:#0f172a">RPT-WXJC-20261229-7B3E</strong>
@@ -131,48 +131,48 @@
         <header class="doc-header">
           <div class="brand-line">
             <span id="docBrandDot" class="dot"></span>
-            <span id="docPlatformSub" data-edit="1">WECHAT TRUST &amp; SAFETY AUDIT</span>
+            <span id="docPlatformSub" data-edit="1">账号违规及处置记录</span>
           </div>
           <h1 data-edit="1" class="doc-title">账号安全投诉与风控记录核查报告单</h1>
-          <p data-edit="1" class="doc-sub">依据节点实时日志与客户端投诉回溯通道交叉核验生成（脱敏归档版）</p>
+          <p data-edit="1" class="doc-sub">根据平台留存的投诉及处置记录整理，涉及个人信息已作脱敏处理</p>
         </header>
 
         <section class="sec">
           <div class="sec-head">
-            <h2 class="sec-title">一、核查对象与任务概况</h2>
-            <span class="sec-note num">时区基准：UTC+08:00</span>
+            <h2 class="sec-title">一、核查对象及基本情况</h2>
+            <span class="sec-note num">时间均为北京时间</span>
           </div>
           <div class="meta-grid">
             <div class="meta-cell"><div class="meta-label">所属平台</div><div id="metaPlatform" data-edit="1" class="meta-val">微信 (WeChat)</div></div>
             <div class="meta-cell"><div id="metaAccountLabel" class="meta-label">目标微信号</div><div id="metaAccount" data-edit="1" class="meta-val mono">wxid_chen8829</div></div>
             <div class="meta-cell">
-              <div class="meta-label">风险综合评估</div>
-              <div class="meta-val" style="display:flex;align-items:center;gap:6px"><span id="metaRiskDot" class="dot"></span><span id="metaRiskText" data-edit="1">中度关注 · 建议规范交互</span></div>
+              <div class="meta-label">综合评定</div>
+              <div class="meta-val" style="display:flex;align-items:center;gap:6px"><span id="metaRiskDot" class="dot"></span><span id="metaRiskText" data-edit="1">存在违规处置记录</span></div>
             </div>
-            <div class="meta-cell"><div class="meta-label">核查回溯周期</div><div id="metaPeriod" data-edit="1" class="meta-val num">2026-11-30 至 2026-12-29</div></div>
-            <div class="meta-cell"><div class="meta-label">报告签发时间</div><div id="metaIssuedAt" data-edit="1" class="meta-val num">2026-12-29 20:10:00</div></div>
-            <div class="meta-cell"><div class="meta-label">命中关联工单</div><div id="metaCount" data-edit="1" class="meta-val num">共 3 条有效记录</div></div>
+            <div class="meta-cell"><div class="meta-label">核查期间</div><div id="metaPeriod" data-edit="1" class="meta-val num">2026-11-30 至 2026-12-29</div></div>
+            <div class="meta-cell"><div class="meta-label">出具日期</div><div id="metaIssuedAt" data-edit="1" class="meta-val num">2026-12-29 20:10:00</div></div>
+            <div class="meta-cell"><div class="meta-label">记录条数</div><div id="metaCount" data-edit="1" class="meta-val num">共 3 条有效记录</div></div>
           </div>
         </section>
 
         <section class="sec">
-          <div class="sec-head"><h2 class="sec-title">二、风控巡检结论摘要</h2></div>
+          <div class="sec-head"><h2 class="sec-title">二、核查结论</h2></div>
           <div id="summaryText" data-edit="1" class="summary-box"></div>
         </section>
 
         <section class="sec">
           <div class="sec-head">
-            <h2 class="sec-title">三、关联投诉与风控工单明细</h2>
-            <span class="sec-note">按触发时间倒序排列</span>
+            <h2 class="sec-title">三、违规及处置记录明细</h2>
+            <span class="sec-note">按时间由近及远排列</span>
           </div>
           <div id="recordsContainer" class="records-list"></div>
         </section>
 
         <footer class="doc-footer">
           <div class="foot-notes">
-            <div class="hash-bar mono">SHA-256 校验摘要：<span id="docHash"></span></div>
-            <div data-edit="1">1. 隐私合规声明：依据个人信息与数据安全保护规范，发起投诉方账号标识均已执行不可逆高强度掩码脱敏处理（8–10 位星号遮挡）。</div>
-            <div data-edit="1" style="margin-top:4px">2. 档案效力说明：本核查单由授权监控节点只读快照自动签发，仅供账号持有人开展合规自查与异常行为复盘，涂改流水号后摘要即刻失效。</div>
+            <div class="hash-bar mono">防伪校验码：<span id="docHash"></span></div>
+            <div data-edit="1">1. 说明：依据个人信息保护有关规定，投诉人账号信息已作隐藏处理。具体发生时间仅显示时间范围。</div>
+            <div data-edit="1" style="margin-top:4px">2. 本报告单仅供账号持有人了解账号情况使用，涂改、转借无效。如对记录有异议，可通过平台官方申诉渠道申请复核。</div>
           </div>
           <svg width="124" height="124" viewBox="0 0 140 140" style="transform:rotate(-8deg);flex-shrink:0" aria-label="电子核验专用章">
             <defs><path id="topArc" d="M 21,70 A 49,49 0 1,1 119,70" /><path id="botArc" d="M 116,74 A 46,46 0 0,1 24,74" /></defs>
@@ -183,7 +183,7 @@
             <rect x="30" y="81" width="80" height="16" rx="2" fill="none" stroke="#b91c1c" stroke-width="1.2" stroke-opacity="0.8" />
             <text x="70" y="92.5" text-anchor="middle" fill="#b91c1c" fill-opacity="0.88" font-size="10.5" font-weight="700" letter-spacing="1">数据核验专用章</text>
             <text id="sealDateText" x="70" y="109" text-anchor="middle" fill="#b91c1c" fill-opacity="0.8" font-size="9.5" font-family="monospace" font-weight="600">2026.12.29</text>
-            <text fill="#b91c1c" fill-opacity="0.75" font-size="8.5" font-family="monospace" letter-spacing="1"><textPath href="#botArc" startOffset="50%" text-anchor="middle">VERIFIED ARCHIVE</textPath></text>
+            <text fill="#b91c1c" fill-opacity="0.75" font-size="8.5" font-family="monospace" letter-spacing="1"><textPath href="#botArc" startOffset="50%" text-anchor="middle">ARCHIVE</textPath></text>
           </svg>
         </footer>
       </div>
@@ -193,22 +193,22 @@
   <script>
     const PLATFORMS = {
       wechat: {
-        name: '微信', full: '微信 (WeChat)', en: 'WECHAT TRUST & SAFETY AUDIT',
-        center: '微信平台安全风控合规同步中心', seal: '微信安全风控合规核验中心',
+        name: '微信', full: '微信 (WeChat)', en: '账号违规及处置记录',
+        center: '微信平台安全风控合规管理中心', seal: '微信安全风控合规核验中心',
         label: '目标微信号', sampleAccount: 'wxid_chen8829', prefix: 'WXJC', color: '#07c160',
-        nodes: ['华东安全监控节点-03', '深圳主干审计节点-02', '上海合规同步节点-05', '华南风控中心节点-07'],
+        nodes: ['华东安全监控工作组-03', '深圳主干审计工作组-02', '上海合规同步工作组-05', '华南风控中心工作组-07'],
         cases: [
           { type: '即时会话沟通行为投诉', channel: '客户端会话一键投诉', reason: '私聊会话中存在违规表述内容，经会话相对方通过客户端投诉入口提交人工复核申请' },
-          { type: '群聊公共秩序异常反馈', channel: '群聊安全巡检回传', reason: '多人群聊场景下短时连续发言或讨论内容触发群成员违规，被群内关联用户上报秩序巡检工单' },
+          { type: '群聊公共秩序异常反馈', channel: '群聊安全核查回传', reason: '多人群聊场景下短时连续发言或讨论内容触发群成员违规，被群内关联用户上报秩序核查工单' },
           { type: '朋友圈图文信息合规投诉', channel: '朋友圈内容反馈入口', reason: '朋友圈公开发布的图文动态或附带文案被通讯录关系链用户标记为违规信息，已纳入内容合规留档' },
           { type: '外部链接及卡片转发投诉', channel: '微信安全中心举报通道', reason: '会话或群聊内转发的第三方网页卡片、小程序或视频号内容被接收方上报疑似诱导点击核查' }
         ]
       },
       qq: {
-        name: 'QQ', full: '腾讯 QQ', en: 'TENCENT QQ SECURITY AUDIT',
-        center: 'QQ 平台安全风控合规同步中心', seal: 'QQ安全风控合规核验中心',
+        name: 'QQ', full: '腾讯 QQ', en: '账号违规及处置记录',
+        center: 'QQ 平台安全风控合规管理中心', seal: 'QQ安全风控合规核验中心',
         label: '目标 QQ 号', sampleAccount: '384920156', prefix: 'QQJC', color: '#0099ff',
-        nodes: ['深圳腾讯安全节点-01', '华南社群巡检节点-04', '广州风控回溯节点-06', '上海会话审计节点-02'],
+        nodes: ['深圳腾讯安全工作组-01', '华南社群核查工作组-04', '广州风控回溯工作组-06', '上海会话审计工作组-02'],
         cases: [
           { type: 'QQ群聊发言秩序投诉', channel: '群管与成员联合举报', reason: '群聊交互中连续发送刷屏信息或存在语义争议发言，被群成员通过客户端安全中心提交核查工单' },
           { type: '临时会话与加好友验证反馈', channel: 'QQ安全中心举报通道', reason: '短周期发起好友验证申请或陌生人临时会话触达防骚扰阈值，已被接收端标记异常交互留档' },
@@ -216,10 +216,10 @@
         ]
       },
       douyin: {
-        name: '抖音', full: '抖音 (Douyin)', en: 'DOUYIN CONTENT RISK AUDIT',
-        center: '抖音社区安全与风控合规同步中心', seal: '抖音社区安全风控核验中心',
+        name: '抖音', full: '抖音 (Douyin)', en: '账号违规及处置记录',
+        center: '抖音社区安全与风控合规管理中心', seal: '抖音社区安全风控核验中心',
         label: '目标抖音号', sampleAccount: 'dy_studio902', prefix: 'DYJC', color: '#fe2c55',
-        nodes: ['抖音风控监测节点-A4', '字节华北审核节点-09', '杭州直播监控节点-02', '成都合规回溯节点-11'],
+        nodes: ['抖音风控监测工作组-A4', '字节华北审核工作组-09', '杭州直播监控工作组-02', '成都合规回溯工作组-11'],
         cases: [
           { type: '评论区公共互动言论投诉', channel: '评论区治理同步接口', reason: '公开视频评论区内的跟帖回复存在立场冲突或语义争议，被互动参与方上报社区言论治理队列' },
           { type: '站内私信单向触达反馈', channel: '私信安全中心反馈', reason: '非互关或弱关系状态下的私信交互内容被接收方标记为无效打扰，已触发私信安全策略留痕' },
@@ -227,21 +227,21 @@
         ]
       },
       kuaishou: {
-        name: '快手', full: '快手 (Kuaishou)', en: 'KUAISHOU TRUST & SAFETY AUDIT',
-        center: '快手社区安全风控合规同步中心', seal: '快手社区安全风控核验中心',
+        name: '快手', full: '快手 (Kuaishou)', en: '账号违规及处置记录',
+        center: '快手社区安全风控合规管理中心', seal: '快手社区安全风控核验中心',
         label: '目标快手号', sampleAccount: 'ks_live7731', prefix: 'KSJC', color: '#ff4906',
-        nodes: ['快手华北风控节点-03', '北京内容巡检节点-08', '华东直播审计节点-05'],
+        nodes: ['快手华北风控工作组-03', '北京内容核查工作组-08', '华东直播审计工作组-05'],
         cases: [
           { type: '短视频评论互动争议上报', channel: '快手作品反馈入口', reason: '公开作品评论区互动发言被判定违规，经社区用户点击投诉提交人工与模型联合复核' },
-          { type: '直播公屏互动发言协查', channel: '直播风控实时通道', reason: '直播间公屏连续互动或争议性表述被房管及在线受众标记，已同步写入社区秩序巡检台账' },
+          { type: '直播公屏互动发言协查', channel: '直播风控实时通道', reason: '直播间公屏连续互动或争议性表述被房管及在线受众标记，已同步写入社区秩序核查台账' },
           { type: '私信消息反骚扰留痕', channel: '快手安全中心举报', reason: '向非互关账号发送多条私信消息触发客户端防打扰提示，由接收方确认并上报异常触达反馈' }
         ]
       },
       xiaohongshu: {
-        name: '小红书', full: '小红书 (RED)', en: 'XIAOHONGSHU COMMUNITY AUDIT',
-        center: '小红书社区合规与风控同步中心', seal: '小红书社区合规核验专用章',
+        name: '小红书', full: '小红书 (RED)', en: '账号违规及处置记录',
+        center: '小红书社区合规与风控管理中心', seal: '小红书社区合规核验专用章',
         label: '目标小红书号', sampleAccount: 'red_note5510', prefix: 'XHSJC', color: '#ff2442',
-        nodes: ['上海社区合规节点-01', '华东笔记审核节点-06', '杭州互动风控节点-03'],
+        nodes: ['上海社区合规工作组-01', '华东笔记审核工作组-06', '杭州互动风控工作组-03'],
         cases: [
           { type: '笔记评论区互动言论反馈', channel: '笔记评论举报入口', reason: '在公开图文或视频笔记下方发表的评论观点引发讨论争议，被互动用户按社区友善规范提交投诉' },
           { type: '笔记内容疑似营销推广核查', channel: '社区商业合规回传', reason: '公开发布或互动提及的品牌、店铺及外部导流信息被浏览受众标记疑似软性推广，已进入合规留档' },
@@ -250,7 +250,7 @@
       }
     }
 
-    const STATUS_LIST = ['违规存证已核实', '风控日志已归档', '多节点复核命中']
+    const STATUS_LIST = ['违规存证已核实', '风控日志已归档', '复核确认']
     const SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif'
     const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
     let currentKey = 'wechat', isWideA4 = false, editable = false, currentRecords = [], activePdfFile = null, activePdfUrl = ''
@@ -300,10 +300,10 @@
       return list
     }
     function riskProfile(count) {
-      if (count === 0) return { dot: '#10b981', text: '正常 · 未见异常投诉信号' }
-      if (count <= 2) return { dot: '#0284c7', text: '低度风险 · 存在个别违规处置记录' }
-      if (count <= 5) return { dot: '#d97706', text: '中度风险 · 存在多次违规处置记录' }
-      return { dot: '#dc2626', text: '高度风险 · 违规处置记录集中' }
+      if (count === 0) return { dot: '#10b981', text: '正常 · 未发现违规记录' }
+      if (count <= 2) return { dot: '#0284c7', text: '存在个别违规处置记录' }
+      if (count <= 5) return { dot: '#d97706', text: '存在多次违规处置记录' }
+      return { dot: '#dc2626', text: '违规处置记录较多' }
     }
     function applyEditable() {
       const sheet = document.getElementById('paperSheet')
@@ -340,13 +340,13 @@
       document.getElementById('metaRiskText').textContent = risk.text
       document.getElementById('metaRiskText').style.color = risk.dot
       document.getElementById('summaryText').textContent = currentRecords.length === 0
-        ? `经 ${cfg.center} 多节点日志交叉比对与投诉通道回溯核验，目标账号（${cfg.sampleAccount}）在当前 30 日统计周期内运行状态平稳，未检索到有效投诉工单或风控异常触发记录。`
-        : `经 ${cfg.center} 多节点日志交叉比对与关系链回溯核验，目标账号（${cfg.sampleAccount}）在当前统计周期内共检索到 ${currentRecords.length} 条关联投诉/风控留痕记录。全部记录均已完成来源通道校验与发起方隐私强脱敏归档，具体工单明细如下：`
+        ? `经 ${cfg.center} 核查，账号（${cfg.sampleAccount}）在核查期间内未发现违规及处置记录。`
+        : `经 ${cfg.center} 核查，账号（${cfg.sampleAccount}）在核查期间内共有 ${currentRecords.length} 条违规及处置记录，现将有关情况列明如下。`
 
       const container = document.getElementById('recordsContainer'); container.replaceChildren()
       if (!currentRecords.length) {
         const box = el('div', 'empty-box')
-        box.append(el('div', '', '✓ 当前核查周期内未命中任何有效投诉或违规关联工单'), el('div', '', '各边缘巡检节点回传状态一致，账号合规信誉指标正常。'))
+        box.append(el('div', '', '核查期间内未发现该账号存在违规及处置记录。'), el('div', '', '账号目前状态正常。'))
         container.appendChild(box)
       } else {
         currentRecords.forEach((r, idx) => {
@@ -362,7 +362,7 @@
           right.append(tSpan, sSpan); head.append(left, right)
 
           const grid = el('div', 'rec-grid')
-          ;[['投诉发起方 (脱敏)', r.reporter, true, 'f-rep'], ['投诉工单类型', r.type, false, 'f-type'], ['采集监控节点', r.node, false, 'f-node'], ['上报来源通道', r.channel, false, 'f-chan']].forEach(([l, v, m, cls]) => {
+          ;[['投诉人（已隐藏）', r.reporter, true, 'f-rep'], ['事项类别', r.type, false, 'f-type'], ['经办部门', r.node, false, 'f-node'], ['记录来源', r.channel, false, 'f-chan']].forEach(([l, v, m, cls]) => {
             const c = el('div', 'rec-cell'), dt = el('div', 'meta-label', l), dd = el('div', `${cls} meta-val ${m ? 'mono' : ''}`, v); dd.dataset.edit = '1'
             c.append(dt, dd); grid.appendChild(c)
           })
@@ -417,8 +417,8 @@
       const scale = 2.4, W = 560, PAD = 26, innerW = W - PAD * 2
       const probe = document.createElement('canvas').getContext('2d'); probe.font = `11.5px ${SANS}`
       const sumLines = wrapLines(probe, doc.summary, innerW - 22)
-      const note1 = wrapLines(probe, '1. 隐私合规声明：依据个人信息保护规范，投诉发起方账号标识均已执行不可逆强脱敏掩码处理（8–10 位星号遮挡）。', innerW - 134)
-      const note2 = wrapLines(probe, '2. 档案效力说明：本核查单由授权监控节点只读快照自动签发，仅供账号持有人合规自查参考，涂改流水号后校验摘要即刻失效。', innerW - 134)
+      const note1 = wrapLines(probe, '1. 说明：依据个人信息保护有关规定，投诉人账号信息已作隐藏处理。具体发生时间仅显示时间范围。', innerW - 134)
+      const note2 = wrapLines(probe, '2. 本报告单仅供账号持有人了解账号情况使用，涂改、转借无效。如对记录有异议，可通过平台官方申诉渠道申请复核。', innerW - 134)
       const cards = doc.records.map(r => { const rLines = wrapLines(probe, `违规判定：${r.reason}`, innerW - 20); return { r, rLines, h: 30 + 76 + 14 + rLines.length * 17 } })
       const H = 290 + (sumLines.length * 18 + 34) + 22 + (cards.length ? cards.reduce((a, c) => a + c.h + 10, 0) : 74) + 174
       const canvas = document.createElement('canvas'); canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale)
@@ -430,38 +430,38 @@
       ctx.restore()
 
       let y = 22
-      ctx.strokeStyle = '#0F172A'; ctx.strokeRect(PAD, y, 70, 16); ctx.fillStyle = '#0F172A'; ctx.font = `bold 9.5px ${SANS}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText('内部受控 · L2', PAD + 35, y + 8.5)
+      ctx.strokeStyle = '#0F172A'; ctx.strokeRect(PAD, y, 70, 16); ctx.fillStyle = '#0F172A'; ctx.font = `bold 9.5px ${SANS}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText('内部资料', PAD + 35, y + 8.5)
       ctx.textAlign = 'left'; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText(doc.center, PAD + 76, y + 8.5)
       ctx.textAlign = 'right'; ctx.fillStyle = '#334155'; ctx.font = `600 10.5px ${MONO}`; ctx.fillText(`档案号：${doc.serialNo}`, W - PAD, y + 8.5)
       y += 24; ctx.strokeStyle = '#0F172A'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke()
       ctx.strokeStyle = 'rgba(15,23,42,0.55)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(PAD, y + 3.5); ctx.lineTo(W - PAD, y + 3.5); ctx.stroke()
       y += 22; ctx.textAlign = 'center'; ctx.fillStyle = doc.color; ctx.font = `bold 10.5px ${SANS}`; ctx.fillText(`●  ${doc.en}`, W / 2, y)
       y += 24; ctx.fillStyle = '#020617'; ctx.font = `bold 20px ${SANS}`; ctx.fillText('账号安全投诉与风控记录核查报告单', W / 2, y)
-      y += 19; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText('依据节点实时日志与客户端投诉回溯通道交叉核验生成（脱敏归档版）', W / 2, y)
+      y += 19; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText('根据平台留存的投诉及处置记录整理，涉及个人信息已作脱敏处理', W / 2, y)
 
       y += 24
       const secHead = (t, note = '') => { ctx.fillStyle = '#0F172A'; ctx.fillRect(PAD, y - 6, 3.5, 13); ctx.textAlign = 'left'; ctx.font = `bold 12px ${SANS}`; ctx.fillText(t, PAD + 9, y + 0.5); if (note) { ctx.textAlign = 'right'; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText(note, W - PAD, y + 0.5) } y += 13 }
-      secHead('一、核查对象与任务概况', 'UTC+08:00')
+      secHead('一、核查对象及基本情况', 'UTC+08:00')
       const colW = innerW / 3, rowH = 44
       ctx.fillStyle = '#FFF'; ctx.fillRect(PAD, y, innerW, rowH * 2); ctx.strokeStyle = '#CBD5E1'; ctx.lineWidth = 1; ctx.strokeRect(PAD, y, innerW, rowH * 2)
       ctx.strokeStyle = '#E2E8F0'; ctx.beginPath(); ctx.moveTo(PAD, y + rowH); ctx.lineTo(PAD + innerW, y + rowH); ctx.moveTo(PAD + colW, y); ctx.lineTo(PAD + colW, y + rowH * 2); ctx.moveTo(PAD + colW * 2, y); ctx.lineTo(PAD + colW * 2, y + rowH * 2); ctx.stroke()
-      ;[['所属平台', doc.full, 0, '#0F172A'], [doc.accountLabel, doc.account, 1, '#020617'], ['风险综合评估', `● ${doc.riskText}`, 0, doc.riskDot], ['核查回溯周期', doc.periodText, 1, '#1E293B'], ['报告签发时间', doc.issuedAt, 1, '#1E293B'], ['命中关联工单', doc.countText, 0, '#020617']].forEach(([l, v, m, c], i) => {
+      ;[['所属平台', doc.full, 0, '#0F172A'], [doc.accountLabel, doc.account, 1, '#020617'], ['综合评定', `● ${doc.riskText}`, 0, doc.riskDot], ['核查期间', doc.periodText, 1, '#1E293B'], ['出具日期', doc.issuedAt, 1, '#1E293B'], ['记录条数', doc.countText, 0, '#020617']].forEach(([l, v, m, c], i) => {
         const cx = PAD + (i % 3) * colW + 9, cy = y + Math.floor(i / 3) * rowH
         ctx.textAlign = 'left'; ctx.fillStyle = '#64748B'; ctx.font = `10px ${SANS}`; ctx.fillText(l, cx, cy + 13)
         ctx.fillStyle = c; ctx.font = `600 10.8px ${m ? MONO : SANS}`; ctx.fillText(wrapLines(ctx, v, colW - 16)[0] || '', cx, cy + 30)
       })
       y += rowH * 2 + 18
 
-      secHead('二、风控巡检结论摘要')
+      secHead('二、核查结论')
       const sumH = sumLines.length * 18 + 16
       ctx.fillStyle = '#F8FAFC'; ctx.fillRect(PAD, y, innerW, sumH); ctx.strokeStyle = '#CBD5E1'; ctx.strokeRect(PAD, y, innerW, sumH)
       ctx.fillStyle = '#334155'; ctx.font = `11.5px ${SANS}`; ctx.textAlign = 'left'; sumLines.forEach((ln, i) => ctx.fillText(ln, PAD + 11, y + 16 + i * 18)); y += sumH + 18
 
-      secHead('三、关联投诉与风控工单明细', '按触发时间倒序')
+      secHead('三、违规及处置记录明细', '由近及远')
       if (!cards.length) {
         ctx.fillStyle = '#ECFDF5'; ctx.fillRect(PAD, y, innerW, 62); ctx.strokeStyle = '#A7F3D0'; ctx.strokeRect(PAD, y, innerW, 62)
-        ctx.textAlign = 'center'; ctx.fillStyle = '#065F46'; ctx.font = `bold 12px ${SANS}`; ctx.fillText('✓ 当前核查周期内未命中任何有效投诉或违规关联工单', W / 2, y + 23)
-        ctx.font = `11px ${SANS}`; ctx.fillText('各边缘巡检节点回传状态一致，账号合规信誉指标正常。', W / 2, y + 43); y += 74
+        ctx.textAlign = 'center'; ctx.fillStyle = '#065F46'; ctx.font = `bold 12px ${SANS}`; ctx.fillText('核查期间内未发现该账号存在违规及处置记录。', W / 2, y + 23)
+        ctx.font = `11px ${SANS}`; ctx.fillText('账号目前状态正常。', W / 2, y + 43); y += 74
       } else {
         cards.forEach(({ r, rLines, h }, idx) => {
           ctx.fillStyle = '#FFF'; ctx.fillRect(PAD, y, innerW, h); ctx.strokeStyle = '#CBD5E1'; ctx.strokeRect(PAD, y, innerW, h)
@@ -473,7 +473,7 @@
           ctx.fillStyle = '#166534'; ctx.textAlign = 'center'; ctx.fillText(r.status, stX + stW / 2, y + 15.5); ctx.textAlign = 'right'; ctx.fillStyle = '#475569'; ctx.font = `10.5px ${MONO}`; ctx.fillText(r.time, stX - 8, y + 15.5)
           const gy = y + 30, hw = innerW / 2, ch = 38
           ctx.strokeStyle = '#E2E8F0'; ctx.beginPath(); ctx.moveTo(PAD + hw, gy); ctx.lineTo(PAD + hw, gy + ch * 2); ctx.moveTo(PAD, gy + ch); ctx.lineTo(PAD + innerW, gy + ch); ctx.moveTo(PAD, gy + ch * 2); ctx.lineTo(PAD + innerW, gy + ch * 2); ctx.stroke()
-          ;[['投诉发起方 (脱敏)', r.reporter, 1], ['投诉工单类型', r.type, 0], ['采集监控节点', r.node, 0], ['上报来源通道', r.channel, 0]].forEach(([sl, sv, sm], si) => {
+          ;[['投诉人（已隐藏）', r.reporter, 1], ['事项类别', r.type, 0], ['经办部门', r.node, 0], ['记录来源', r.channel, 0]].forEach(([sl, sv, sm], si) => {
             const sx = PAD + (si % 2) * hw + 9, sy = gy + Math.floor(si / 2) * ch
             ctx.textAlign = 'left'; ctx.fillStyle = '#64748B'; ctx.font = `9.5px ${SANS}`; ctx.fillText(sl, sx, sy + 12); ctx.fillStyle = '#0F172A'; ctx.font = `600 10.8px ${sm ? MONO : SANS}`; ctx.fillText(wrapLines(ctx, sv, hw - 16)[0] || '', sx, sy + 27)
           })
