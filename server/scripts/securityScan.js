@@ -105,8 +105,8 @@ if (fs.existsSync(distAssets)) {
   const hiddenTokens = ['X-Envelope-Id', 'X-PoW-Nonce', 'X-Timestamp', '/api/auth/handshake', 'matrix-envelope-hs-v1', 'WXJC']
   const exposed = hiddenTokens.filter(t => allJs.includes(t))
   audit(
-    '生产构建产物轻量化 (<160KB)、零 SourceMap 且加密协议头/词库 100% 隐匿',
-    maps.length === 0 && totalBytes > 0 && totalBytes < 160 * 1024 && exposed.length === 0,
+    '生产构建产物轻量化 (<175KB，含零依赖 PDF/长图直出引擎)、零 SourceMap 且加密协议头/词库 100% 隐匿',
+    maps.length === 0 && totalBytes > 0 && totalBytes < 175 * 1024 && exposed.length === 0,
     `${(totalBytes / 1024).toFixed(1)}KB`
   )
 }

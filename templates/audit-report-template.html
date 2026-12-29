@@ -15,246 +15,64 @@
     }
     .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .toolbar {
-      position: sticky;
-      top: 0;
-      z-index: 30;
-      background: #ffffff;
-      border-bottom: 1px solid #cbd5e1;
-      padding: 10px 14px;
-    }
-    .toolbar-inner {
-      max-width: 820px;
-      margin: 0 auto;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
+    .toolbar { position: sticky; top: 0; z-index: 30; background: #fff; border-bottom: 1px solid #cbd5e1; padding: 10px 14px; }
+    .toolbar-inner { max-width: 820px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
     .tabs, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .btn {
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #1e293b;
-      padding: 6px 11px;
-      border-radius: 7px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
+    .btn { border: 1px solid #cbd5e1; background: #fff; color: #1e293b; padding: 6px 11px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
     .btn:hover { background: #f8fafc; }
-    .btn-primary { background: #0f172a; color: #ffffff; border-color: #0f172a; }
-    .btn-primary:hover { background: #1e293b; }
-    .paper-wrap {
-      margin: 0 auto;
-      padding: 20px 12px 36px;
-      max-width: 440px;
-      transition: max-width 0.2s ease;
-    }
+    .btn-primary { background: #0f172a; color: #fff; border-color: #0f172a; }
+    .btn-green { background: #059669; color: #fff; border-color: #059669; }
+    .paper-wrap { margin: 0 auto; padding: 20px 12px 36px; max-width: 440px; transition: max-width 0.2s ease; }
     .paper-wrap.mode-a4 { max-width: 810px; }
-    .paper-sheet {
-      position: relative;
-      background: #fcfcfa;
-      border: 1px solid #cbd5e1;
-      box-shadow: 0 14px 40px rgba(15, 23, 42, 0.12);
-      overflow: hidden;
-    }
-    .watermark {
-      pointer-events: none;
-      position: absolute;
-      inset: 0;
-      z-index: 1;
-      background-repeat: repeat;
-      background-size: 260px 180px;
-    }
+    .paper-sheet { position: relative; background: #fcfcfa; border: 1px solid #cbd5e1; box-shadow: 0 14px 40px rgba(15, 23, 42, 0.12); overflow: hidden; }
+    .watermark { pointer-events: none; position: absolute; inset: 0; z-index: 1; background-repeat: repeat; background-size: 260px 180px; }
     .paper-body { position: relative; z-index: 2; padding: 22px 20px 26px; }
     .mode-a4 .paper-body { padding: 32px 36px 36px; }
-    .top-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 11px;
-      color: #64748b;
-      padding-bottom: 10px;
-    }
-    .level-tag {
-      display: inline-block;
-      padding: 1px 6px;
-      border: 1px solid #0f172a;
-      color: #0f172a;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      margin-right: 6px;
-    }
-    .double-rule {
-      border-top: 2px solid #0f172a;
-      padding-top: 2px;
-    }
-    .double-rule::after {
-      content: "";
-      display: block;
-      border-top: 1px solid rgba(15, 23, 42, 0.55);
-    }
+    .top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #64748b; padding-bottom: 10px; }
+    .level-tag { display: inline-block; padding: 1px 6px; border: 1px solid #0f172a; color: #0f172a; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; margin-right: 6px; }
+    .double-rule { border-top: 2px solid #0f172a; padding-top: 2px; }
+    .double-rule::after { content: ""; display: block; border-top: 1px solid rgba(15, 23, 42, 0.55); }
     .doc-header { text-align: center; padding: 18px 0 20px; }
-    .brand-line {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-    }
+    .brand-line { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-    .doc-title { margin: 6px 0 4px; font-size: 21px; font-weight: 800; color: #020617; letter-spacing: -0.01em; }
+    .doc-title { margin: 6px 0 4px; font-size: 21px; font-weight: 800; color: #020617; }
     .mode-a4 .doc-title { font-size: 24px; }
     .doc-sub { margin: 0; font-size: 11px; color: #64748b; }
     .sec { margin-bottom: 18px; }
-    .sec-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 8px;
-    }
-    .sec-title {
-      margin: 0;
-      font-size: 12px;
-      font-weight: 800;
-      color: #0f172a;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .sec-title::before {
-      content: "";
-      width: 3.5px;
-      height: 13px;
-      background: #0f172a;
-      display: inline-block;
-    }
+    .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .sec-title { margin: 0; font-size: 12px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 6px; }
+    .sec-title::before { content: ""; width: 3.5px; height: 13px; background: #0f172a; display: inline-block; }
     .sec-note { font-size: 11px; color: #64748b; }
-    .meta-grid {
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+    .meta-grid { border: 1px solid #cbd5e1; background: #fff; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .mode-a4 .meta-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .meta-cell {
-      padding: 9px 11px;
-      border-bottom: 1px solid #e2e8f0;
-      border-right: 1px solid #e2e8f0;
-      font-size: 12px;
-    }
+    .meta-cell { padding: 9px 11px; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; font-size: 12px; }
     .meta-label { font-size: 11px; color: #64748b; }
     .meta-val { margin-top: 3px; font-weight: 600; color: #0f172a; word-break: break-all; }
-    .summary-box {
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      padding: 11px 13px;
-      font-size: 12px;
-      line-height: 1.68;
-      color: #334155;
-    }
+    .summary-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 11px 13px; font-size: 12px; line-height: 1.68; color: #334155; }
     .records-list { display: flex; flex-direction: column; gap: 10px; }
-    .rec-card { border: 1px solid #cbd5e1; background: #ffffff; }
-    .rec-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      padding: 7px 11px;
-      background: #f1f5f9;
-      border-bottom: 1px solid #e2e8f0;
-      font-size: 11px;
-    }
-    .rec-idx {
-      display: inline-block;
-      padding: 1px 6px;
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 10px;
-      border-radius: 2px;
-      margin-right: 6px;
-    }
-    .rec-status {
-      padding: 1px 6px;
-      border: 1px solid #86efac;
-      background: #f0fdf4;
-      color: #166534;
-      font-size: 10px;
-      font-weight: 600;
-      border-radius: 2px;
-      margin-left: 6px;
-    }
-    .rec-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      border-bottom: 1px solid #e2e8f0;
-    }
+    .rec-card { border: 1px solid #cbd5e1; background: #fff; }
+    .rec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 11px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; font-size: 11px; }
+    .rec-idx { display: inline-block; padding: 1px 6px; color: #fff; font-weight: 700; font-size: 10px; border-radius: 2px; margin-right: 6px; }
+    .rec-status { padding: 1px 6px; border: 1px solid #86efac; background: #f0fdf4; color: #166534; font-size: 10px; font-weight: 600; border-radius: 2px; margin-left: 6px; }
+    .rec-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid #e2e8f0; }
     .mode-a4 .rec-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .rec-cell {
-      padding: 8px 10px;
-      border-right: 1px solid #e2e8f0;
-      border-bottom: 1px solid #e2e8f0;
-      font-size: 11.5px;
-    }
+    .rec-cell { padding: 8px 10px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; font-size: 11.5px; }
     .mode-a4 .rec-cell { border-bottom: none; }
-    .rec-reason {
-      padding: 9px 11px;
-      font-size: 12px;
-      line-height: 1.62;
-      background: #fafaf9;
-      color: #1e293b;
-    }
-    .empty-box {
-      border: 1px solid #a7f3d0;
-      background: #ecfdf5;
-      padding: 24px 16px;
-      text-align: center;
-      font-size: 12px;
-      color: #065f46;
-    }
-    .doc-footer {
-      padding-top: 14px;
-      border-top: 1px solid #cbd5e1;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 14px;
-    }
+    .rec-reason { padding: 9px 11px; font-size: 12px; line-height: 1.62; background: #fafaf9; color: #1e293b; }
+    .empty-box { border: 1px solid #a7f3d0; background: #ecfdf5; padding: 24px 16px; text-align: center; font-size: 12px; color: #065f46; }
+    .doc-footer { padding-top: 14px; border-top: 1px solid #cbd5e1; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; }
     .foot-notes { flex: 1 1 240px; font-size: 11px; color: #64748b; line-height: 1.6; }
-    .hash-bar {
-      background: #f1f5f9;
-      border: 1px solid #e2e8f0;
-      padding: 6px 9px;
-      font-size: 10.5px;
-      color: #334155;
-      word-break: break-all;
-      margin-bottom: 7px;
-    }
-    .editable-on [data-edit="1"] {
-      outline: 1px dashed #0284c7;
-      outline-offset: 2px;
-      border-radius: 2px;
-      cursor: text;
-    }
-    .editable-on [data-edit="1"]:focus {
-      outline: 2px solid #0284c7;
-      background: #e0f2fe;
-    }
-    @media print {
-      body { background: #ffffff !important; }
-      .toolbar { display: none !important; }
-      .paper-wrap, .paper-wrap.mode-a4 { max-width: 100% !important; padding: 0 !important; }
-      .paper-sheet { border: none !important; box-shadow: none !important; background: #ffffff !important; }
-      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    }
+    .hash-bar { background: #f1f5f9; border: 1px solid #e2e8f0; padding: 6px 9px; font-size: 10.5px; color: #334155; word-break: break-all; margin-bottom: 7px; }
+    .editable-on [data-edit="1"] { outline: 1px dashed #0284c7; outline-offset: 2px; border-radius: 2px; cursor: text; }
+    .editable-on [data-edit="1"]:focus { outline: 2px solid #0284c7; background: #e0f2fe; }
+    .modal { position: fixed; inset: 0; z-index: 60; background: rgba(2, 6, 23, 0.76); display: none; align-items: center; justify-content: center; padding: 12px; }
+    .modal.open { display: flex; }
+    .modal-box { width: 100%; max-width: 440px; max-height: 90vh; background: #fff; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,0.35); }
+    .modal-head { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
+    .modal-btns { padding: 10px 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; flex-wrap: wrap; gap: 8px; }
+    .modal-btns > * { flex: 1 1 auto; text-align: center; }
+    .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; background: #e2e8f0; text-align: center; }
+    .modal-body img { width: 100%; height: auto; border-radius: 4px; border: 1px solid #cbd5e1; background: #fff; }
   </style>
 </head>
 <body>
@@ -267,7 +85,29 @@
         <button id="btnAdd" type="button" class="btn">+ 加一条记录</button>
         <button id="btnShuffle" type="button" class="btn">随机换工单</button>
         <button id="btnZero" type="button" class="btn">0条无异常版</button>
-        <button id="btnPrint" type="button" class="btn btn-primary">打印 / 另存 PDF</button>
+        <button id="btnExport" type="button" class="btn btn-primary">导出 PDF / 长图</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 导出 PDF / 高清长图面板 -->
+  <div id="exportModal" class="modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <div style="font-size:14px;font-weight:700">已生成标准 PDF 档案与高清长图</div>
+          <div style="font-size:11px;color:#64748b">支持下载 PDF、系统文件分享或手机长按图片保存</div>
+        </div>
+        <button id="btnCloseModal" type="button" class="btn" style="padding:3px 9px">×</button>
+      </div>
+      <div class="modal-btns">
+        <a id="linkDownloadPdf" href="#" download="report.pdf" class="btn btn-primary">下载 PDF 文件</a>
+        <button id="btnSharePdf" type="button" class="btn btn-green" style="display:none">系统分享 / 存手机文件</button>
+        <a id="linkDownloadPng" href="#" download="report.png" class="btn">下载高清长图</a>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:11px;color:#334155;margin-bottom:8px;font-weight:600">手机端可直接长按下方报告单图片保存到相册：</div>
+        <img id="previewImg" alt="核查报告单高清长图" />
       </div>
     </div>
   </div>
@@ -303,40 +143,20 @@
             <span class="sec-note num">时区基准：UTC+08:00</span>
           </div>
           <div class="meta-grid">
-            <div class="meta-cell">
-              <div class="meta-label">所属平台</div>
-              <div id="metaPlatform" data-edit="1" class="meta-val">微信 (WeChat)</div>
-            </div>
-            <div class="meta-cell">
-              <div id="metaAccountLabel" class="meta-label">目标微信号</div>
-              <div id="metaAccount" data-edit="1" class="meta-val mono">wxid_chen8829</div>
-            </div>
+            <div class="meta-cell"><div class="meta-label">所属平台</div><div id="metaPlatform" data-edit="1" class="meta-val">微信 (WeChat)</div></div>
+            <div class="meta-cell"><div id="metaAccountLabel" class="meta-label">目标微信号</div><div id="metaAccount" data-edit="1" class="meta-val mono">wxid_chen8829</div></div>
             <div class="meta-cell">
               <div class="meta-label">风险综合评估</div>
-              <div class="meta-val" style="display:flex;align-items:center;gap:6px">
-                <span id="metaRiskDot" class="dot"></span>
-                <span id="metaRiskText" data-edit="1">中度关注 · 建议规范交互</span>
-              </div>
+              <div class="meta-val" style="display:flex;align-items:center;gap:6px"><span id="metaRiskDot" class="dot"></span><span id="metaRiskText" data-edit="1">中度关注 · 建议规范交互</span></div>
             </div>
-            <div class="meta-cell">
-              <div class="meta-label">核查回溯周期</div>
-              <div id="metaPeriod" data-edit="1" class="meta-val num">2026-11-30 至 2026-12-29</div>
-            </div>
-            <div class="meta-cell">
-              <div class="meta-label">报告签发时间</div>
-              <div id="metaIssuedAt" data-edit="1" class="meta-val num">2026-12-29 20:10:00</div>
-            </div>
-            <div class="meta-cell">
-              <div class="meta-label">命中关联工单</div>
-              <div id="metaCount" data-edit="1" class="meta-val num">共 3 条有效记录</div>
-            </div>
+            <div class="meta-cell"><div class="meta-label">核查回溯周期</div><div id="metaPeriod" data-edit="1" class="meta-val num">2026-11-30 至 2026-12-29</div></div>
+            <div class="meta-cell"><div class="meta-label">报告签发时间</div><div id="metaIssuedAt" data-edit="1" class="meta-val num">2026-12-29 20:10:00</div></div>
+            <div class="meta-cell"><div class="meta-label">命中关联工单</div><div id="metaCount" data-edit="1" class="meta-val num">共 3 条有效记录</div></div>
           </div>
         </section>
 
         <section class="sec">
-          <div class="sec-head">
-            <h2 class="sec-title">二、风控巡检结论摘要</h2>
-          </div>
+          <div class="sec-head"><h2 class="sec-title">二、风控巡检结论摘要</h2></div>
           <div id="summaryText" data-edit="1" class="summary-box"></div>
         </section>
 
@@ -355,22 +175,15 @@
             <div data-edit="1" style="margin-top:4px">2. 档案效力说明：本核查单由授权监控节点只读快照自动签发，仅供账号持有人开展合规自查与异常行为复盘，涂改流水号后摘要即刻失效。</div>
           </div>
           <svg width="124" height="124" viewBox="0 0 140 140" style="transform:rotate(-8deg);flex-shrink:0" aria-label="电子核验专用章">
-            <defs>
-              <path id="topArc" d="M 21,70 A 49,49 0 1,1 119,70" />
-              <path id="botArc" d="M 116,74 A 46,46 0 0,1 24,74" />
-            </defs>
+            <defs><path id="topArc" d="M 21,70 A 49,49 0 1,1 119,70" /><path id="botArc" d="M 116,74 A 46,46 0 0,1 24,74" /></defs>
             <circle cx="70" cy="70" r="64" fill="none" stroke="#b91c1c" stroke-width="3.2" stroke-opacity="0.82" />
             <circle cx="70" cy="70" r="59" fill="none" stroke="#b91c1c" stroke-width="1" stroke-opacity="0.72" />
-            <text fill="#b91c1c" fill-opacity="0.86" font-size="11.5" font-weight="700" letter-spacing="1.5">
-              <textPath id="sealArcText" href="#topArc" startOffset="50%" text-anchor="middle">微信安全风控合规核验中心</textPath>
-            </text>
+            <text fill="#b91c1c" fill-opacity="0.86" font-size="11.5" font-weight="700" letter-spacing="1.5"><textPath id="sealArcText" href="#topArc" startOffset="50%" text-anchor="middle">微信安全风控合规核验中心</textPath></text>
             <polygon points="70,46 74.5,56.5 86,57.5 77,65 79.8,76 70,70 60.2,76 63,65 54,57.5 65.5,56.5" fill="#b91c1c" fill-opacity="0.82" />
             <rect x="30" y="81" width="80" height="16" rx="2" fill="none" stroke="#b91c1c" stroke-width="1.2" stroke-opacity="0.8" />
             <text x="70" y="92.5" text-anchor="middle" fill="#b91c1c" fill-opacity="0.88" font-size="10.5" font-weight="700" letter-spacing="1">数据核验专用章</text>
             <text id="sealDateText" x="70" y="109" text-anchor="middle" fill="#b91c1c" fill-opacity="0.8" font-size="9.5" font-family="monospace" font-weight="600">2026.12.29</text>
-            <text fill="#b91c1c" fill-opacity="0.75" font-size="8.5" font-family="monospace" letter-spacing="1">
-              <textPath href="#botArc" startOffset="50%" text-anchor="middle">VERIFIED ARCHIVE</textPath>
-            </text>
+            <text fill="#b91c1c" fill-opacity="0.75" font-size="8.5" font-family="monospace" letter-spacing="1"><textPath href="#botArc" startOffset="50%" text-anchor="middle">VERIFIED ARCHIVE</textPath></text>
           </svg>
         </footer>
       </div>
@@ -438,15 +251,12 @@
     }
 
     const STATUS_LIST = ['记录匹配成功', '历史记录已同步', '来源校验通过']
-    let currentKey = 'wechat', isWideA4 = false, editable = false, currentRecords = []
+    const SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif'
+    const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
+    let currentKey = 'wechat', isWideA4 = false, editable = false, currentRecords = [], activePdfFile = null, activePdfUrl = ''
 
-    function el(tag, cls, text) {
-      const n = document.createElement(tag)
-      if (cls) n.className = cls
-      if (text !== undefined) n.textContent = text
-      return n
-    }
-    function pad2(n) { return String(n).padStart(2, '0') }
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n }
+    const pad2 = n => String(n).padStart(2, '0')
     function fmtTime(ms) {
       const d = new Date(ms)
       return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
@@ -472,28 +282,17 @@
         chars[Math.floor(Math.random() * chars.length)] + chars[Math.floor(Math.random() * chars.length)]
     }
     function makeRecord(cfg, idx, total, tsMs) {
-      const item = cfg.cases[idx % cfg.cases.length]
-      const seq = String(total - idx).padStart(3, '0')
-      const dateTag = fmtTime(tsMs).slice(0, 10).replace(/-/g, '')
+      const item = cfg.cases[idx % cfg.cases.length], seq = String(total - idx).padStart(3, '0'), dateTag = fmtTime(tsMs).slice(0, 10).replace(/-/g, '')
       return {
-        time: fmtTime(tsMs),
-        status: STATUS_LIST[idx % STATUS_LIST.length],
-        reporter: randomReporter(),
-        type: item.type,
-        reason: item.reason,
-        channel: item.channel,
-        node: cfg.nodes[idx % cfg.nodes.length],
+        time: fmtTime(tsMs), status: STATUS_LIST[idx % STATUS_LIST.length], reporter: randomReporter(),
+        type: item.type, reason: item.reason, channel: item.channel, node: cfg.nodes[idx % cfg.nodes.length],
         recordNo: `${cfg.prefix}-${dateTag}-${seq}-${Math.floor(1000 + Math.random() * 9000)}`
       }
     }
     function generateSampleRecords(pKey, forceZero = false) {
       if (forceZero) return []
-      const cfg = PLATFORMS[pKey], count = 3, list = []
-      let cursor = Date.now() - 8 * 3600 * 1000
-      for (let i = 0; i < count; i++) {
-        list.push(makeRecord(cfg, i, count, cursor))
-        cursor -= (26 + Math.floor(Math.random() * 72)) * 3600 * 1000
-      }
+      const cfg = PLATFORMS[pKey], count = 3, list = []; let cursor = Date.now() - 8 * 3600 * 1000
+      for (let i = 0; i < count; i++) { list.push(makeRecord(cfg, i, count, cursor)); cursor -= (26 + Math.floor(Math.random() * 72)) * 3600 * 1000 }
       return list
     }
     function riskProfile(count) {
@@ -505,18 +304,12 @@
     function applyEditable() {
       const sheet = document.getElementById('paperSheet')
       sheet.classList.toggle('editable-on', editable)
-      for (const n of sheet.querySelectorAll('[data-edit="1"]')) {
-        n.contentEditable = editable ? 'true' : 'false'
-        n.spellcheck = false
-      }
+      for (const n of sheet.querySelectorAll('[data-edit="1"]')) { n.contentEditable = editable ? 'true' : 'false'; n.spellcheck = false }
     }
     function renderTabs() {
-      const wrap = document.getElementById('platformTabs')
-      wrap.replaceChildren()
+      const wrap = document.getElementById('platformTabs'); wrap.replaceChildren()
       for (const [k, cfg] of Object.entries(PLATFORMS)) {
-        const active = k === currentKey
-        const b = el('button', 'btn', cfg.name)
-        b.type = 'button'
+        const active = k === currentKey, b = el('button', 'btn', cfg.name); b.type = 'button'
         if (active) { b.style.background = cfg.color; b.style.color = '#fff'; b.style.borderColor = cfg.color }
         b.addEventListener('click', () => { currentKey = k; currentRecords = generateSampleRecords(k, false); renderTabs(); renderDoc() })
         wrap.appendChild(b)
@@ -524,8 +317,7 @@
     }
     function renderDoc() {
       const cfg = PLATFORMS[currentKey], now = Date.now()
-      const todayCompact = fmtTime(now).slice(0, 10).replace(/-/g, '')
-      const startDay = fmtTime(now - 29 * 86400 * 1000).slice(0, 10), endDay = fmtTime(now).slice(0, 10)
+      const todayCompact = fmtTime(now).slice(0, 10).replace(/-/g, ''), startDay = fmtTime(now - 29 * 86400 * 1000).slice(0, 10), endDay = fmtTime(now).slice(0, 10)
       document.getElementById('watermarkLayer').style.backgroundImage = buildWatermarkDataUri(cfg.center)
       document.getElementById('docCenter').textContent = cfg.center
       document.getElementById('docBrandDot').style.background = cfg.color
@@ -543,50 +335,35 @@
       document.getElementById('metaRiskDot').style.background = risk.dot
       document.getElementById('metaRiskText').textContent = risk.text
       document.getElementById('metaRiskText').style.color = risk.dot
-
       document.getElementById('summaryText').textContent = currentRecords.length === 0
         ? `经 ${cfg.center} 多节点日志交叉比对与投诉通道回溯核验，目标账号（${cfg.sampleAccount}）在当前 30 日统计周期内运行状态平稳，未检索到有效投诉工单或风控异常触发记录。`
         : `经 ${cfg.center} 多节点日志交叉比对与关系链回溯核验，目标账号（${cfg.sampleAccount}）在当前统计周期内共检索到 ${currentRecords.length} 条关联投诉/风控留痕记录。全部记录均已完成来源通道校验与发起方隐私强脱敏归档，具体工单明细如下：`
 
-      const container = document.getElementById('recordsContainer')
-      container.replaceChildren()
+      const container = document.getElementById('recordsContainer'); container.replaceChildren()
       if (!currentRecords.length) {
         const box = el('div', 'empty-box')
-        box.append(
-          el('div', '', '✓ 当前核查周期内未命中任何有效投诉或违规关联工单'),
-          el('div', '', '各边缘巡检节点回传状态一致，账号合规信誉指标正常。')
-        )
+        box.append(el('div', '', '✓ 当前核查周期内未命中任何有效投诉或违规关联工单'), el('div', '', '各边缘巡检节点回传状态一致，账号合规信誉指标正常。'))
         container.appendChild(box)
       } else {
         currentRecords.forEach((r, idx) => {
           const card = el('div', 'rec-card')
           const head = el('div', 'rec-head')
           const left = el('div', 'mono')
-          const idxBadge = el('span', 'rec-idx', `#${String(idx + 1).padStart(2, '0')}`)
-          idxBadge.style.background = cfg.color
-          const noSpan = el('strong', '', r.recordNo); noSpan.dataset.edit = '1'
+          const idxBadge = el('span', 'rec-idx', `#${String(idx + 1).padStart(2, '0')}`); idxBadge.style.background = cfg.color
+          const noSpan = el('strong', 'f-no', r.recordNo); noSpan.dataset.edit = '1'
           left.append(idxBadge, noSpan)
-
           const right = el('div', 'num')
-          const tSpan = el('span', '', r.time); tSpan.dataset.edit = '1'
-          const sSpan = el('span', 'rec-status', r.status); sSpan.dataset.edit = '1'
-          right.append(tSpan, sSpan)
-          head.append(left, right)
+          const tSpan = el('span', 'f-time', r.time); tSpan.dataset.edit = '1'
+          const sSpan = el('span', 'rec-status f-status', r.status); sSpan.dataset.edit = '1'
+          right.append(tSpan, sSpan); head.append(left, right)
 
           const grid = el('div', 'rec-grid')
-          ;[['投诉发起方 (脱敏)', r.reporter, true], ['投诉工单类型', r.type, false], ['采集监控节点', r.node, false], ['上报来源通道', r.channel, false]].forEach(([l, v, m]) => {
-            const c = el('div', 'rec-cell')
-            const dt = el('div', 'meta-label', l)
-            const dd = el('div', `meta-val ${m ? 'mono' : ''}`, v); dd.dataset.edit = '1'
-            c.append(dt, dd)
-            grid.appendChild(c)
+          ;[['投诉发起方 (脱敏)', r.reporter, true, 'f-rep'], ['投诉工单类型', r.type, false, 'f-type'], ['采集监控节点', r.node, false, 'f-node'], ['上报来源通道', r.channel, false, 'f-chan']].forEach(([l, v, m, cls]) => {
+            const c = el('div', 'rec-cell'), dt = el('div', 'meta-label', l), dd = el('div', `${cls} meta-val ${m ? 'mono' : ''}`, v); dd.dataset.edit = '1'
+            c.append(dt, dd); grid.appendChild(c)
           })
-          const reason = el('div', 'rec-reason')
-          const rl = el('strong', '', '核查原因说明：')
-          const rv = el('span', '', r.reason); rv.dataset.edit = '1'
-          reason.append(rl, rv)
-          card.append(head, grid, reason)
-          container.appendChild(card)
+          const reason = el('div', 'rec-reason'), rl = el('strong', '', '核查原因说明：'), rv = el('span', 'f-reason', r.reason); rv.dataset.edit = '1'
+          reason.append(rl, rv); card.append(head, grid, reason); container.appendChild(card)
         })
       }
       document.getElementById('docHash').textContent = digestHex(JSON.stringify({ currentKey, currentRecords }))
@@ -595,30 +372,178 @@
       applyEditable()
     }
 
+    function wrapLines(ctx, text, maxW) {
+      const s = String(text || ''); if (!s) return ['']
+      const out = []; let cur = ''
+      for (const ch of s) { if (ctx.measureText(cur + ch).width > maxW && cur) { out.push(cur); cur = ch } else cur += ch }
+      if (cur) out.push(cur); return out
+    }
+    function collectLiveDoc() {
+      const cfg = PLATFORMS[currentKey], cards = Array.from(document.querySelectorAll('.rec-card'))
+      return {
+        color: cfg.color,
+        en: document.getElementById('docPlatformSub').textContent,
+        center: document.getElementById('docCenter').textContent,
+        serialNo: document.getElementById('docSerial').textContent,
+        full: document.getElementById('metaPlatform').textContent,
+        accountLabel: document.getElementById('metaAccountLabel').textContent,
+        account: document.getElementById('metaAccount').textContent.trim(),
+        riskText: document.getElementById('metaRiskText').textContent,
+        riskDot: riskProfile(cards.length).dot,
+        periodText: document.getElementById('metaPeriod').textContent,
+        issuedAt: document.getElementById('metaIssuedAt').textContent,
+        countText: document.getElementById('metaCount').textContent,
+        summary: document.getElementById('summaryText').textContent,
+        digestHex: document.getElementById('docHash').textContent,
+        seal: document.getElementById('sealArcText').textContent,
+        sealDate: document.getElementById('sealDateText').textContent,
+        records: cards.map(box => ({
+          recordNo: box.querySelector('.f-no')?.textContent || '',
+          time: box.querySelector('.f-time')?.textContent || '',
+          status: box.querySelector('.f-status')?.textContent || '',
+          reporter: box.querySelector('.f-rep')?.textContent || '',
+          type: box.querySelector('.f-type')?.textContent || '',
+          node: box.querySelector('.f-node')?.textContent || '',
+          channel: box.querySelector('.f-chan')?.textContent || '',
+          reason: box.querySelector('.f-reason')?.textContent || ''
+        }))
+      }
+    }
+    function drawCanvas(doc) {
+      const scale = 2.4, W = 560, PAD = 26, innerW = W - PAD * 2
+      const probe = document.createElement('canvas').getContext('2d'); probe.font = `11.5px ${SANS}`
+      const sumLines = wrapLines(probe, doc.summary, innerW - 22)
+      const note1 = wrapLines(probe, '1. 隐私合规声明：依据个人信息保护规范，投诉发起方账号标识均已执行不可逆强脱敏掩码处理（8–10 位星号遮挡）。', innerW - 134)
+      const note2 = wrapLines(probe, '2. 档案效力说明：本核查单由授权监控节点只读快照自动签发，仅供账号持有人合规自查参考，涂改流水号后校验摘要即刻失效。', innerW - 134)
+      const cards = doc.records.map(r => { const rLines = wrapLines(probe, `核查原因说明：${r.reason}`, innerW - 20); return { r, rLines, h: 30 + 76 + 14 + rLines.length * 17 } })
+      const H = 290 + (sumLines.length * 18 + 34) + 22 + (cards.length ? cards.reduce((a, c) => a + c.h + 10, 0) : 74) + 174
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale)
+      const ctx = canvas.getContext('2d'); ctx.scale(scale, scale)
+
+      ctx.fillStyle = '#FCFCFA'; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = '#CBD5E1'; ctx.strokeRect(0.5, 0.5, W - 1, H - 1)
+      ctx.save(); ctx.beginPath(); ctx.rect(1, 1, W - 2, H - 2); ctx.clip(); ctx.fillStyle = 'rgba(15,23,42,0.036)'; ctx.font = `600 11px ${SANS}`
+      for (let wy = -40; wy < H + 100; wy += 135) for (let wx = -60; wx < W + 140; wx += 235) { ctx.save(); ctx.translate(wx, wy); ctx.rotate(-0.42); ctx.fillText(doc.center, 0, 0); ctx.fillText('INTERNAL AUDIT · 仅供授权核验', 8, 46); ctx.restore() }
+      ctx.restore()
+
+      let y = 22
+      ctx.strokeStyle = '#0F172A'; ctx.strokeRect(PAD, y, 70, 16); ctx.fillStyle = '#0F172A'; ctx.font = `bold 9.5px ${SANS}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText('内部受控 · L2', PAD + 35, y + 8.5)
+      ctx.textAlign = 'left'; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText(doc.center, PAD + 76, y + 8.5)
+      ctx.textAlign = 'right'; ctx.fillStyle = '#334155'; ctx.font = `600 10.5px ${MONO}`; ctx.fillText(`档案号：${doc.serialNo}`, W - PAD, y + 8.5)
+      y += 24; ctx.strokeStyle = '#0F172A'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke()
+      ctx.strokeStyle = 'rgba(15,23,42,0.55)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(PAD, y + 3.5); ctx.lineTo(W - PAD, y + 3.5); ctx.stroke()
+      y += 22; ctx.textAlign = 'center'; ctx.fillStyle = doc.color; ctx.font = `bold 10.5px ${SANS}`; ctx.fillText(`●  ${doc.en}`, W / 2, y)
+      y += 24; ctx.fillStyle = '#020617'; ctx.font = `bold 20px ${SANS}`; ctx.fillText('账号安全投诉与风控记录核查报告单', W / 2, y)
+      y += 19; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText('依据节点实时日志与客户端投诉回溯通道交叉核验生成（脱敏归档版）', W / 2, y)
+
+      y += 24
+      const secHead = (t, note = '') => { ctx.fillStyle = '#0F172A'; ctx.fillRect(PAD, y - 6, 3.5, 13); ctx.textAlign = 'left'; ctx.font = `bold 12px ${SANS}`; ctx.fillText(t, PAD + 9, y + 0.5); if (note) { ctx.textAlign = 'right'; ctx.fillStyle = '#64748B'; ctx.font = `10.5px ${SANS}`; ctx.fillText(note, W - PAD, y + 0.5) } y += 13 }
+      secHead('一、核查对象与任务概况', 'UTC+08:00')
+      const colW = innerW / 3, rowH = 44
+      ctx.fillStyle = '#FFF'; ctx.fillRect(PAD, y, innerW, rowH * 2); ctx.strokeStyle = '#CBD5E1'; ctx.lineWidth = 1; ctx.strokeRect(PAD, y, innerW, rowH * 2)
+      ctx.strokeStyle = '#E2E8F0'; ctx.beginPath(); ctx.moveTo(PAD, y + rowH); ctx.lineTo(PAD + innerW, y + rowH); ctx.moveTo(PAD + colW, y); ctx.lineTo(PAD + colW, y + rowH * 2); ctx.moveTo(PAD + colW * 2, y); ctx.lineTo(PAD + colW * 2, y + rowH * 2); ctx.stroke()
+      ;[['所属平台', doc.full, 0, '#0F172A'], [doc.accountLabel, doc.account, 1, '#020617'], ['风险综合评估', `● ${doc.riskText}`, 0, doc.riskDot], ['核查回溯周期', doc.periodText, 1, '#1E293B'], ['报告签发时间', doc.issuedAt, 1, '#1E293B'], ['命中关联工单', doc.countText, 0, '#020617']].forEach(([l, v, m, c], i) => {
+        const cx = PAD + (i % 3) * colW + 9, cy = y + Math.floor(i / 3) * rowH
+        ctx.textAlign = 'left'; ctx.fillStyle = '#64748B'; ctx.font = `10px ${SANS}`; ctx.fillText(l, cx, cy + 13)
+        ctx.fillStyle = c; ctx.font = `600 10.8px ${m ? MONO : SANS}`; ctx.fillText(wrapLines(ctx, v, colW - 16)[0] || '', cx, cy + 30)
+      })
+      y += rowH * 2 + 18
+
+      secHead('二、风控巡检结论摘要')
+      const sumH = sumLines.length * 18 + 16
+      ctx.fillStyle = '#F8FAFC'; ctx.fillRect(PAD, y, innerW, sumH); ctx.strokeStyle = '#CBD5E1'; ctx.strokeRect(PAD, y, innerW, sumH)
+      ctx.fillStyle = '#334155'; ctx.font = `11.5px ${SANS}`; ctx.textAlign = 'left'; sumLines.forEach((ln, i) => ctx.fillText(ln, PAD + 11, y + 16 + i * 18)); y += sumH + 18
+
+      secHead('三、关联投诉与风控工单明细', '按触发时间倒序')
+      if (!cards.length) {
+        ctx.fillStyle = '#ECFDF5'; ctx.fillRect(PAD, y, innerW, 62); ctx.strokeStyle = '#A7F3D0'; ctx.strokeRect(PAD, y, innerW, 62)
+        ctx.textAlign = 'center'; ctx.fillStyle = '#065F46'; ctx.font = `bold 12px ${SANS}`; ctx.fillText('✓ 当前核查周期内未命中任何有效投诉或违规关联工单', W / 2, y + 23)
+        ctx.font = `11px ${SANS}`; ctx.fillText('各边缘巡检节点回传状态一致，账号合规信誉指标正常。', W / 2, y + 43); y += 74
+      } else {
+        cards.forEach(({ r, rLines, h }, idx) => {
+          ctx.fillStyle = '#FFF'; ctx.fillRect(PAD, y, innerW, h); ctx.strokeStyle = '#CBD5E1'; ctx.strokeRect(PAD, y, innerW, h)
+          ctx.fillStyle = '#F1F5F9'; ctx.fillRect(PAD + 0.5, y + 0.5, innerW - 1, 29); ctx.strokeStyle = '#E2E8F0'; ctx.beginPath(); ctx.moveTo(PAD, y + 30); ctx.lineTo(PAD + innerW, y + 30); ctx.stroke()
+          ctx.fillStyle = doc.color; ctx.fillRect(PAD + 9, y + 7, 26, 16); ctx.fillStyle = '#FFF'; ctx.textAlign = 'center'; ctx.font = `bold 9.5px ${MONO}`; ctx.fillText(`#${String(idx + 1).padStart(2, '0')}`, PAD + 22, y + 15.5)
+          ctx.textAlign = 'left'; ctx.fillStyle = '#0F172A'; ctx.font = `bold 11px ${MONO}`; ctx.fillText(r.recordNo, PAD + 41, y + 15.5)
+          ctx.font = `600 9.5px ${SANS}`; const stW = ctx.measureText(r.status).width + 12, stX = W - PAD - 9 - stW
+          ctx.fillStyle = '#F0FDF4'; ctx.fillRect(stX, y + 7, stW, 16); ctx.strokeStyle = '#86EFAC'; ctx.strokeRect(stX, y + 7, stW, 16)
+          ctx.fillStyle = '#166534'; ctx.textAlign = 'center'; ctx.fillText(r.status, stX + stW / 2, y + 15.5); ctx.textAlign = 'right'; ctx.fillStyle = '#475569'; ctx.font = `10.5px ${MONO}`; ctx.fillText(r.time, stX - 8, y + 15.5)
+          const gy = y + 30, hw = innerW / 2, ch = 38
+          ctx.strokeStyle = '#E2E8F0'; ctx.beginPath(); ctx.moveTo(PAD + hw, gy); ctx.lineTo(PAD + hw, gy + ch * 2); ctx.moveTo(PAD, gy + ch); ctx.lineTo(PAD + innerW, gy + ch); ctx.moveTo(PAD, gy + ch * 2); ctx.lineTo(PAD + innerW, gy + ch * 2); ctx.stroke()
+          ;[['投诉发起方 (脱敏)', r.reporter, 1], ['投诉工单类型', r.type, 0], ['采集监控节点', r.node, 0], ['上报来源通道', r.channel, 0]].forEach(([sl, sv, sm], si) => {
+            const sx = PAD + (si % 2) * hw + 9, sy = gy + Math.floor(si / 2) * ch
+            ctx.textAlign = 'left'; ctx.fillStyle = '#64748B'; ctx.font = `9.5px ${SANS}`; ctx.fillText(sl, sx, sy + 12); ctx.fillStyle = '#0F172A'; ctx.font = `600 10.8px ${sm ? MONO : SANS}`; ctx.fillText(wrapLines(ctx, sv, hw - 16)[0] || '', sx, sy + 27)
+          })
+          const ry = gy + ch * 2; ctx.fillStyle = '#FAFAF9'; ctx.fillRect(PAD + 0.5, ry + 0.5, innerW - 1, h - 30 - ch * 2 - 1); ctx.fillStyle = '#1E293B'; ctx.font = `11.5px ${SANS}`; ctx.textAlign = 'left'
+          rLines.forEach((ln, li) => ctx.fillText(ln, PAD + 9, ry + 14 + li * 17)); y += h + 10
+        })
+      }
+
+      y += 6; ctx.strokeStyle = '#CBD5E1'; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke(); y += 14
+      const nw = innerW - 128; ctx.fillStyle = '#F1F5F9'; ctx.fillRect(PAD, y, nw, 23); ctx.strokeStyle = '#E2E8F0'; ctx.strokeRect(PAD, y, nw, 23)
+      ctx.fillStyle = '#334155'; ctx.textAlign = 'left'; ctx.font = `9.5px ${MONO}`; ctx.fillText(`SHA-256: ${doc.digestHex.slice(0, 44)}`, PAD + 8, y + 12)
+      let ny = y + 35; ctx.fillStyle = '#64748B'; ctx.font = `10px ${SANS}`; note1.forEach(ln => { ctx.fillText(ln, PAD, ny); ny += 14.5 }); ny += 2; note2.forEach(ln => { ctx.fillText(ln, PAD, ny); ny += 14.5 })
+
+      ctx.save(); ctx.translate(W - PAD - 56, y + 55); ctx.rotate(-0.14); const red = 'rgba(185,28,28,0.84)'; ctx.strokeStyle = red; ctx.fillStyle = red
+      ctx.lineWidth = 2.8; ctx.beginPath(); ctx.arc(0, 0, 54, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(0, 0, 49.5, 0, Math.PI * 2); ctx.stroke()
+      const chars = Array.from(doc.seal); ctx.font = `bold 10px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+      const stA = -Math.PI * 1.12, edA = Math.PI * 0.12, step = chars.length > 1 ? (edA - stA) / (chars.length - 1) : 0
+      chars.forEach((c, i) => { const a = stA + step * i; ctx.save(); ctx.translate(Math.cos(a) * 41, Math.sin(a) * 41); ctx.rotate(a + Math.PI / 2); ctx.fillText(c, 0, 0); ctx.restore() })
+      ctx.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 === 0 ? 13 : 5.2, a = -Math.PI / 2 + (i * Math.PI) / 5; i === 0 ? ctx.moveTo(Math.cos(a) * r, -6 + Math.sin(a) * r) : ctx.lineTo(Math.cos(a) * r, -6 + Math.sin(a) * r) } ctx.closePath(); ctx.fill()
+      ctx.lineWidth = 1.1; ctx.strokeRect(-34, 10, 68, 14); ctx.font = `bold 9.2px ${SANS}`; ctx.fillText('数据核验专用章', 0, 17.5); ctx.font = `600 8.5px ${MONO}`; ctx.fillText(doc.sealDate, 0, 32); ctx.restore()
+      return canvas
+    }
+    function buildPdfBytes(jpegBytes, pxW, pxH) {
+      const pdfW = 595.28, pdfH = Number(((pxH / pxW) * pdfW).toFixed(2))
+      const enc = new TextEncoder(), chunks = [], offsets = [0]; let len = 0
+      const pushB = b => { chunks.push(b); len += b.length }, pushS = s => pushB(enc.encode(s)), obj = id => { offsets[id] = len; pushS(`${id} 0 obj\n`) }
+      pushS('%PDF-1.4\n'); pushB(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]))
+      obj(1); pushS('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'); obj(2); pushS('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n')
+      obj(3); pushS(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfW} ${pdfH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`)
+      obj(4); pushS(`<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`); pushB(jpegBytes); pushS('\nendstream\nendobj\n')
+      const cs = enc.encode(`q\n${pdfW} 0 0 ${pdfH} 0 0 cm\n/Im0 Do\nQ\n`); obj(5); pushS(`<< /Length ${cs.length} >>\nstream\n`); pushB(cs); pushS('endstream\nendobj\n')
+      const xref = len; pushS('xref\n0 6\n0000000000 65535 f \n'); for (let i = 1; i <= 5; i++) pushS(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`)
+      pushS(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+      const out = new Uint8Array(len); let pos = 0; for (const c of chunks) { out.set(c, pos); pos += c.length }; return out
+    }
+
+    document.getElementById('btnExport').addEventListener('click', () => {
+      const doc = collectLiveDoc(), canvas = drawCanvas(doc)
+      const jpgB64 = canvas.toDataURL('image/jpeg', 0.93).split(',')[1] || '', bin = atob(jpgB64), jpgBytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) jpgBytes[i] = bin.charCodeAt(i)
+      const pdfBlob = new Blob([buildPdfBytes(jpgBytes, canvas.width, canvas.height)], { type: 'application/pdf' })
+      if (activePdfUrl) URL.revokeObjectURL(activePdfUrl)
+      activePdfUrl = URL.createObjectURL(pdfBlob)
+      const pngUrl = canvas.toDataURL('image/png'), pdfName = `核查报告单_${doc.account || 'report'}.pdf`, pngName = `核查报告单_${doc.account || 'report'}.png`
+
+      const pdfLink = document.getElementById('linkDownloadPdf'); pdfLink.href = activePdfUrl; pdfLink.download = pdfName
+      const pngLink = document.getElementById('linkDownloadPng'); pngLink.href = pngUrl; pngLink.download = pngName
+      document.getElementById('previewImg').src = pngUrl
+
+      const shareBtn = document.getElementById('btnSharePdf')
+      try {
+        activePdfFile = new File([pdfBlob], pdfName, { type: 'application/pdf' })
+        shareBtn.style.display = (navigator.canShare && navigator.canShare({ files: [activePdfFile] })) ? 'inline-block' : 'none'
+      } catch { shareBtn.style.display = 'none' }
+
+      document.getElementById('exportModal').classList.add('open')
+      pdfLink.click()
+    })
+    document.getElementById('btnSharePdf').addEventListener('click', async () => {
+      if (activePdfFile) { try { await navigator.share({ title: activePdfFile.name, files: [activePdfFile] }) } catch {} }
+    })
+    document.getElementById('btnCloseModal').addEventListener('click', () => document.getElementById('exportModal').classList.remove('open'))
     document.getElementById('btnLayout').addEventListener('click', e => {
-      isWideA4 = !isWideA4
-      document.getElementById('paperWrap').classList.toggle('mode-a4', isWideA4)
+      isWideA4 = !isWideA4; document.getElementById('paperWrap').classList.toggle('mode-a4', isWideA4)
       e.currentTarget.textContent = isWideA4 ? '版式：A4 公文' : '版式：手机长图'
     })
     document.getElementById('btnEdit').addEventListener('click', e => {
-      editable = !editable
-      e.currentTarget.textContent = editable ? '点击改字：开' : '点击改字：关'
-      applyEditable()
+      editable = !editable; e.currentTarget.textContent = editable ? '点击改字：开' : '点击改字：关'; applyEditable()
     })
     document.getElementById('btnAdd').addEventListener('click', () => {
-      const cfg = PLATFORMS[currentKey]
-      currentRecords.unshift(makeRecord(cfg, currentRecords.length, currentRecords.length + 1, Date.now() - 1800 * 1000))
-      renderDoc()
+      const cfg = PLATFORMS[currentKey]; currentRecords.unshift(makeRecord(cfg, currentRecords.length, currentRecords.length + 1, Date.now() - 1800 * 1000)); renderDoc()
     })
-    document.getElementById('btnShuffle').addEventListener('click', () => {
-      currentRecords = generateSampleRecords(currentKey, false)
-      renderDoc()
-    })
-    document.getElementById('btnZero').addEventListener('click', () => {
-      currentRecords = generateSampleRecords(currentKey, true)
-      renderDoc()
-    })
-    document.getElementById('btnPrint').addEventListener('click', () => window.print())
+    document.getElementById('btnShuffle').addEventListener('click', () => { currentRecords = generateSampleRecords(currentKey, false); renderDoc() })
+    document.getElementById('btnZero').addEventListener('click', () => { currentRecords = generateSampleRecords(currentKey, true); renderDoc() })
 
     currentRecords = generateSampleRecords(currentKey, false)
     renderTabs()

@@ -500,8 +500,8 @@ try {
     const noLeaks = !['WXJC', 'QQJC', '/api/auth/handshake', 'X-Envelope-Id', 'X-PoW-Nonce', 'eval(', 'Function(']
       .some(token => combinedJs.includes(token))
     check(
-      '前端生产包轻量化 (<160KB) 且零词库/零协议头/零 eval/零 SourceMap 泄露',
-      !hasMap && totalJsBytes > 0 && totalJsBytes < 160 * 1024 && noLeaks,
+      '前端生产包轻量化 (<175KB，含零依赖 PDF/长图直出引擎) 且零词库/零协议头/零 eval/零 SourceMap 泄露',
+      !hasMap && totalJsBytes > 0 && totalJsBytes < 175 * 1024 && noLeaks,
       `${(totalJsBytes / 1024).toFixed(1)}KB`
     )
   }
