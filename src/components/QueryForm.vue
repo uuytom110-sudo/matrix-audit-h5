@@ -35,7 +35,7 @@ function submit() {
         <div>
           <label for="code" class="block mb-2 pl-1 text-[13px] text-[#475569]">卡密</label>
           <div class="box" :class="tip.field === 'code' && 'bad'">
-            <input id="code" ref="codeInput" v-model="form.authCode" :type="show ? 'text' : 'password'" class="num" placeholder="请输入卡密" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" @keydown.enter.stop.prevent="accountInput.focus()" />
+            <input id="code" ref="codeInput" v-model="form.authCode" :type="show ? 'text' : 'password'" class="num" placeholder="请输入查询卡密" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" @keydown.enter.stop.prevent="accountInput.focus()" />
             <button type="button" class="mini press" :aria-pressed="show" @click="show = !show">{{ show ? '隐藏' : '显示' }}</button>
           </div>
         </div>
@@ -54,11 +54,11 @@ function submit() {
       <div class="mt-auto pt-8">
         <button type="button" :disabled="busy" class="press w-full h-14 rounded-2xl bg-brand text-white font-semibold disabled:opacity-60" @click="submit">
           <Transition name="rise" mode="out-in">
-            <span :key="String(busy)" class="flex items-center justify-center gap-2"><span v-if="busy" class="spin" />{{ busy ? '查询中' : '提交查询' }}</span>
+            <span :key="String(busy)" class="flex items-center justify-center gap-2"><span v-if="busy" class="spin" />{{ busy ? '请等待完成' : '开始查询' }}</span>
           </Transition>
         </button>
       </div>
     </form>
-    <footer class="pt-4 text-center text-[11px] text-[#94A3B8]" style="padding-bottom:calc(env(safe-area-inset-bottom) + 16px)">账号违规与投诉记录核查服务 · 结果仅供参考，以平台官方通知为准</footer>
+    <footer class="pt-4 text-center text-[11px] text-[#94A3B8]" style="padding-bottom:calc(env(safe-area-inset-bottom) + 16px)">© 2026 账号状态监控查询服务 · 结果仅供参考，请以平台官方通知为准</footer>
   </section>
 </template>

@@ -68,20 +68,3 @@ button.bg-brand:active{transform:scale(1.03,.97)}
   body.report-open .report-paper{max-width:100%!important;border:none!important;box-shadow:none!important;background:#fff!important}
   *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
 }
-/* 朴素公文风格：取消玻璃/渐变/光晕/弹性动效 */
-body{background:#F2F3F5}
-.glow{display:none}
-.card,.lens,.sheet,.box{-webkit-backdrop-filter:none;backdrop-filter:none}
-.card{background:#fff;border:1px solid #D9DCE1;border-radius:6px!important;box-shadow:none}
-.sheet{background:#fff!important;border:1px solid #D9DCE1;border-radius:10px 10px 0 0;box-shadow:none}
-.sheet header,.sheet footer{background:#fff}
-.mask{background:rgba(15,23,42,.45);backdrop-filter:none;-webkit-backdrop-filter:none}
-.lens{background:#fff;border:1px solid #CBD0D8;box-shadow:none;border-radius:6px;animation:none}
-.box{background:#fff;border:1px solid #BFC5CE;border-radius:4px;box-shadow:none}
-.box:focus-within{border-color:#1F3A5F;box-shadow:none}
-button.bg-brand{background-image:none;background-color:#1F3A5F!important;border-radius:4px!important;box-shadow:none}
-button.bg-brand:active{transform:none;opacity:.9}
-.press:active{transform:none}
-.sheen:after,.halo{animation:none}
-nav .rounded-2xl,nav button,.rounded-3xl{border-radius:6px!important}
-h1{font-size:28px!important;font-weight:600!important;letter-spacing:0!important}
