@@ -198,9 +198,9 @@
         label: '目标微信号', sampleAccount: 'wxid_chen8829', prefix: 'WXJC', color: '#07c160',
         nodes: ['华东安全监控节点-03', '深圳主干审计节点-02', '上海合规同步节点-05', '华南风控中心节点-07'],
         cases: [
-          { type: '即时会话沟通行为投诉', channel: '客户端会话一键投诉', reason: '私聊会话中存在观点分歧或措辞争议内容，经会话相对方通过客户端投诉入口提交人工复核申请' },
-          { type: '群聊公共秩序异常反馈', channel: '群聊安全巡检回传', reason: '多人群聊场景下短时连续发言或讨论内容触发群成员反感，被群内关联用户上报秩序巡检工单' },
-          { type: '朋友圈图文信息合规投诉', channel: '朋友圈内容反馈入口', reason: '朋友圈公开发布的图文动态或附带文案被通讯录关系链用户标记为不适信息，已纳入内容合规留档' },
+          { type: '即时会话沟通行为投诉', channel: '客户端会话一键投诉', reason: '私聊会话中存在违规表述内容，经会话相对方通过客户端投诉入口提交人工复核申请' },
+          { type: '群聊公共秩序异常反馈', channel: '群聊安全巡检回传', reason: '多人群聊场景下短时连续发言或讨论内容触发群成员违规，被群内关联用户上报秩序巡检工单' },
+          { type: '朋友圈图文信息合规投诉', channel: '朋友圈内容反馈入口', reason: '朋友圈公开发布的图文动态或附带文案被通讯录关系链用户标记为违规信息，已纳入内容合规留档' },
           { type: '外部链接及卡片转发投诉', channel: '微信安全中心举报通道', reason: '会话或群聊内转发的第三方网页卡片、小程序或视频号内容被接收方上报疑似诱导点击核查' }
         ]
       },
@@ -232,7 +232,7 @@
         label: '目标快手号', sampleAccount: 'ks_live7731', prefix: 'KSJC', color: '#ff4906',
         nodes: ['快手华北风控节点-03', '北京内容巡检节点-08', '华东直播审计节点-05'],
         cases: [
-          { type: '短视频评论互动争议上报', channel: '快手作品反馈入口', reason: '公开作品评论区互动发言引起其他用户不适，经社区用户点击投诉提交人工与模型联合复核' },
+          { type: '短视频评论互动争议上报', channel: '快手作品反馈入口', reason: '公开作品评论区互动发言被判定违规，经社区用户点击投诉提交人工与模型联合复核' },
           { type: '直播公屏互动发言协查', channel: '直播风控实时通道', reason: '直播间公屏连续互动或争议性表述被房管及在线受众标记，已同步写入社区秩序巡检台账' },
           { type: '私信消息反骚扰留痕', channel: '快手安全中心举报', reason: '向非互关账号发送多条私信消息触发客户端防打扰提示，由接收方确认并上报异常触达反馈' }
         ]
@@ -250,7 +250,7 @@
       }
     }
 
-    const STATUS_LIST = ['记录匹配成功', '历史记录已同步', '来源校验通过']
+    const STATUS_LIST = ['违规存证已核实', '风控日志已归档', '多节点复核命中']
     const SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif'
     const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
     let currentKey = 'wechat', isWideA4 = false, editable = false, currentRecords = [], activePdfFile = null, activePdfUrl = ''
@@ -281,25 +281,29 @@
         '*'.repeat(8 + Math.floor(Math.random() * 3)) +
         chars[Math.floor(Math.random() * chars.length)] + chars[Math.floor(Math.random() * chars.length)]
     }
+    const RULES = ['《平台社区公约》内容与行为规范相关条款', '《平台用户服务协议》账号行为规范相关条款', '《平台风险防控管理细则》互动秩序条款']
+    const ACTIONS = ['已触发风控处置并留存审计日志', '已执行限制功能处置并归档存证', '已纳入风险账号观察名单并完成复核']
+    function fmtRange(tsMs) { const a = fmtTime(tsMs).slice(0, 10), b = fmtTime(tsMs + 4 * 86400 * 1000).slice(0, 10); return a + ' 至 ' + b }
     function makeRecord(cfg, idx, total, tsMs) {
-      const item = cfg.cases[idx % cfg.cases.length], seq = String(total - idx).padStart(3, '0'), dateTag = fmtTime(tsMs).slice(0, 10).replace(/-/g, '')
+      const item = cfg.cases[idx % cfg.cases.length], seq = String(total - idx).padStart(3, '0'), dateTag = fmtTime(tsMs).slice(0, 7).replace(/-/g, '')
       return {
-        time: fmtTime(tsMs), status: STATUS_LIST[idx % STATUS_LIST.length], reporter: randomReporter(),
-        type: item.type, reason: item.reason, channel: item.channel, node: cfg.nodes[idx % cfg.nodes.length],
-        recordNo: `${cfg.prefix}-${dateTag}-${seq}-${Math.floor(1000 + Math.random() * 9000)}`
+        time: fmtRange(tsMs), status: STATUS_LIST[idx % STATUS_LIST.length], reporter: randomReporter(),
+        type: item.type, reason: '经平台风控系统综合研判，该账号在「' + item.type + '」场景下的行为特征已构成违规，判定成立；' + RULES[idx % 3] + '，' + ACTIONS[idx % 3] + '。',
+        channel: item.channel, node: cfg.nodes[idx % cfg.nodes.length],
+        recordNo: `${cfg.prefix}-${dateTag}B${1 + idx % 3}-${seq}-${Math.floor(1000 + Math.random() * 9000)}`
       }
     }
     function generateSampleRecords(pKey, forceZero = false) {
       if (forceZero) return []
       const cfg = PLATFORMS[pKey], count = 3, list = []; let cursor = Date.now() - 8 * 3600 * 1000
-      for (let i = 0; i < count; i++) { list.push(makeRecord(cfg, i, count, cursor)); cursor -= (26 + Math.floor(Math.random() * 72)) * 3600 * 1000 }
+      for (let i = 0; i < count; i++) { list.push(makeRecord(cfg, i, count, cursor)); cursor -= (6 + Math.floor(Math.random() * 6)) * 86400 * 1000 }
       return list
     }
     function riskProfile(count) {
       if (count === 0) return { dot: '#10b981', text: '正常 · 未见异常投诉信号' }
-      if (count <= 2) return { dot: '#0284c7', text: '低度关注 · 常规被动交互留痕' }
-      if (count <= 5) return { dot: '#d97706', text: '中度关注 · 建议规范近期交互' }
-      return { dot: '#dc2626', text: '高度关注 · 存在集中投诉信号' }
+      if (count <= 2) return { dot: '#0284c7', text: '低度风险 · 存在个别违规处置记录' }
+      if (count <= 5) return { dot: '#d97706', text: '中度风险 · 存在多次违规处置记录' }
+      return { dot: '#dc2626', text: '高度风险 · 违规处置记录集中' }
     }
     function applyEditable() {
       const sheet = document.getElementById('paperSheet')
@@ -362,7 +366,7 @@
             const c = el('div', 'rec-cell'), dt = el('div', 'meta-label', l), dd = el('div', `${cls} meta-val ${m ? 'mono' : ''}`, v); dd.dataset.edit = '1'
             c.append(dt, dd); grid.appendChild(c)
           })
-          const reason = el('div', 'rec-reason'), rl = el('strong', '', '核查原因说明：'), rv = el('span', 'f-reason', r.reason); rv.dataset.edit = '1'
+          const reason = el('div', 'rec-reason'), rl = el('strong', '', '违规判定：'), rv = el('span', 'f-reason', r.reason); rv.dataset.edit = '1'
           reason.append(rl, rv); card.append(head, grid, reason); container.appendChild(card)
         })
       }
@@ -415,7 +419,7 @@
       const sumLines = wrapLines(probe, doc.summary, innerW - 22)
       const note1 = wrapLines(probe, '1. 隐私合规声明：依据个人信息保护规范，投诉发起方账号标识均已执行不可逆强脱敏掩码处理（8–10 位星号遮挡）。', innerW - 134)
       const note2 = wrapLines(probe, '2. 档案效力说明：本核查单由授权监控节点只读快照自动签发，仅供账号持有人合规自查参考，涂改流水号后校验摘要即刻失效。', innerW - 134)
-      const cards = doc.records.map(r => { const rLines = wrapLines(probe, `核查原因说明：${r.reason}`, innerW - 20); return { r, rLines, h: 30 + 76 + 14 + rLines.length * 17 } })
+      const cards = doc.records.map(r => { const rLines = wrapLines(probe, `违规判定：${r.reason}`, innerW - 20); return { r, rLines, h: 30 + 76 + 14 + rLines.length * 17 } })
       const H = 290 + (sumLines.length * 18 + 34) + 22 + (cards.length ? cards.reduce((a, c) => a + c.h + 10, 0) : 74) + 174
       const canvas = document.createElement('canvas'); canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale)
       const ctx = canvas.getContext('2d'); ctx.scale(scale, scale)
