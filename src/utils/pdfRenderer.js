@@ -68,7 +68,7 @@ export function renderReportCanvas(doc, scale = 2.4) {
   const note2 = wrapLines(probe, '2. 档案效力说明：本核查单由授权监控节点只读快照自动签发，仅供账号持有人合规自查参考，涂改流水号后校验摘要即刻失效。', innerW - 134)
 
   const cards = (doc.records || []).map(r => {
-    const rLines = wrapLines(probe, `核查原因说明：${r.reason || ''}`, innerW - 20)
+    const rLines = wrapLines(probe, `违规判定：${r.reason || ''}【条款】${r.rule || ''}【处置】${r.action || ''}`, innerW - 20)
     return { r, rLines, h: 30 + 76 + 14 + rLines.length * 17 }
   })
 

@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="px-3 py-2 text-xs leading-relaxed bg-stone-50/70 text-slate-800">
-                  <strong class="text-slate-600">核查原因说明：</strong>{{ r.reason }}
+                  <strong class="text-slate-600">违规判定：</strong>{{ r.reason }}<strong class="text-slate-600">【条款】</strong>{{ r.rule }}<strong class="text-slate-600">【处置】</strong>{{ r.action }}
                 </div>
               </div>
             </div>
