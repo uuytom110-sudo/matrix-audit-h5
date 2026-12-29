@@ -1,7 +1,6 @@
-// 令牌签发、多密钥环平滑轮换 (kid Keyring Rotation)、一次性原子轮换与会话家族吊销 (P2)
-// 支持通过 SIGN_SECRETS="v2:new_secret,v1:old_secret" 或 keyRing 对象配置多版本密钥：
-// - 新令牌始终使用 activeKid (首个最新密钥) 签发；
-// - 验签时严格按白名单查找 JWT Header 中的 kid，实现零停机平滑轮换与旧密钥即时退役。
+// 令牌签发、多密钥环平滑轮换 (kid Keyring Rotation)、实时会话密钥派生（永不落库）与会话家族吊销
+// - 新令牌始终使用 activeKid (首个最新密钥) 签发；验签时严格按白名单查找 JWT Header 中的 kid。
+// - 会话 AES-256-GCM 密钥 (sessionKey) 由密钥环 HMAC(ring[kid], "session\n" + sid + "\n" + sha256(accessToken)) 实时派生，数据库零会话密钥存储。
 import jwt from 'jsonwebtoken'
 import crypto from 'node:crypto'
 
@@ -13,6 +12,8 @@ export function deriveHkdfHex(secret, contextInfo) {
     crypto.hkdfSync('sha256', Buffer.from(String(secret), 'utf8'), Buffer.alloc(0), Buffer.from(contextInfo, 'utf8'), 32)
   ).toString('hex')
 }
+
+const shaB64u = s => crypto.createHash('sha256').update(String(s)).digest('base64url')
 
 export function buildJwtKeyRing({
   primarySecret,
@@ -48,7 +49,6 @@ export function buildJwtKeyRing({
   if (primarySecret) {
     const k = String(primaryKid || 'v1').trim() || 'v1'
     if (!Object.hasOwn(keys, k)) {
-      // 保持单密钥场景确定性兼容
       keys[k] = /^[0-9a-f]{64}$/i.test(primarySecret)
         ? primarySecret
         : deriveHkdfHex(primarySecret, `${contextInfo}:${k}`)
@@ -91,16 +91,19 @@ export function makeTokenService({
     contextInfo: 'matrix-user-jwt-v1'
   })
 
+  const deriveSessionKey = (kidName, sessionId, accessToken) =>
+    crypto.createHmac('sha256', ring.keys[kidName]).update(`session\n${sessionId}\n${shaB64u(accessToken)}`).digest('base64url')
+
   function issueTokens(employeeId, scope = 'query', meta = {}) {
     const sessionId = crypto.randomUUID()
     const familyId = meta.familyId || sessionId
-    const signingSecret = meta.signingSecret || crypto.randomBytes(32).toString('base64url')
     const tokenCode = meta.tokenCode || ''
     const accessToken = jwt.sign(
       { sub: employeeId, scope, sid: sessionId, fid: familyId },
       ring.keys[ring.activeKid],
       { expiresIn: ACCESS_TTL, algorithm: 'HS256', keyid: ring.activeKid }
     )
+    const sessionKey = deriveSessionKey(ring.activeKid, sessionId, accessToken)
     const refreshToken = crypto.randomBytes(32).toString('base64url')
     const refreshHash = hash(refreshToken)
     db.insertRefreshSession({
@@ -110,7 +113,7 @@ export function makeTokenService({
       tokenCode,
       scope,
       refreshHash,
-      signingSecret,
+      signingSecret: 'derived',
       createdAt: Date.now(),
       expiresAt: Date.now() + REFRESH_TTL * 1000,
       ip: meta.ip || '',
@@ -120,7 +123,7 @@ export function makeTokenService({
       accessToken,
       refreshToken,
       expiresIn: ACCESS_TTL,
-      signingSecret,
+      sessionKey,
       sessionId,
       familyId,
       kid: ring.activeKid
@@ -134,7 +137,14 @@ export function makeTokenService({
     }
     const active = db.getActiveSession(verified.payload.sid)
     if (!active) return { ok: false, reason: 'SESSION_EXPIRED' }
-    return { ok: true, payload: verified.payload, session: active, kid: verified.kid }
+    const sessionKeyB64 = deriveSessionKey(verified.kid, verified.payload.sid, token)
+    return {
+      ok: true,
+      payload: verified.payload,
+      session: active,
+      kid: verified.kid,
+      sessionKey: Buffer.from(sessionKeyB64, 'base64url')
+    }
   }
 
   async function rotateRefreshToken(oldRefreshToken, meta = {}) {
@@ -166,24 +176,19 @@ export function makeTokenService({
     const issued = issueTokens(session.employeeId, session.scope, {
       ...meta,
       familyId: session.familyId,
-      tokenCode: session.cardCode || session.tokenCode,
-      signingSecret: session.signingSecret
+      tokenCode: session.cardCode || session.tokenCode
     })
     return { ok: true, ...issued }
   }
-
-  function revokeSession(sessionId) { return db.revokeSession(sessionId) }
-  function revokeFamily(familyId) { return db.revokeFamily(sessionId) }
-  function revokeAllForEmployee(employeeId) { return db.revokeAllForEmployee(employeeId) }
 
   return {
     ring,
     issueTokens,
     verifyAccessToken,
     rotateRefreshToken,
-    revokeSession,
+    revokeSession: sessionId => db.revokeSession(sessionId),
     revokeFamily: familyId => db.revokeFamily(familyId),
-    revokeAllForEmployee
+    revokeAllForEmployee: employeeId => db.revokeAllForEmployee(employeeId)
   }
 }
 

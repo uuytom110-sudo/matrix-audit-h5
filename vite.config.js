@@ -32,7 +32,7 @@ function securityChunkObfuscator() {
         stringArrayWrappersCount: 1,
         stringArrayWrappersChainedCalls: true,
         stringArrayWrappersType: 'function',
-        stringArrayThreshold: 0.9,
+        stringArrayThreshold: 1,
         transformObjectKeys: true,
         unicodeEscapeSequence: false
       })

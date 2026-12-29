@@ -12,14 +12,15 @@ import {
   verifyJwtWithKeyRing,
   deriveHkdfHex
 } from './tokenService.js'
-import { limits } from './rateLimiter.js'
 import { makeRiskControl } from './riskControl.js'
 import { generateReportRecords } from './mockEngine.js'
 import { rules, checkAccount } from '../src/rules.js'
-import { hashUaFingerprint } from './payloadCrypto.js'
-import { createRedisDefenseStore } from '../defense-template/server/storeAdapter.js'
+import { createRedisDefenseStore } from '../defense-template/server/store.js'
 import {
   createWebDefenseKit,
+  limits as baseLimits,
+  ipKey,
+  uaTag,
   safeEqualString,
   classifyHoneypotCredential,
   progressiveJitter,
@@ -47,6 +48,39 @@ function parseCookies(cookieHeader = '') {
   return out
 }
 
+function buildAppRateLimits() {
+  const r = (envVal, fallback, windowSec = 60) => ({ limit: Number(envVal) || fallback, windowSec })
+  return {
+    handshake: {
+      perIp: r(process.env.RATE_HANDSHAKE_PER_IP, baseLimits.handshake.perIp.limit),
+      perSubnet: r(process.env.RATE_HANDSHAKE_PER_SUBNET, baseLimits.handshake.perSubnet.limit),
+      global: r(process.env.RATE_HANDSHAKE_GLOBAL, baseLimits.handshake.global.limit)
+    },
+    login: {
+      perIp: r(process.env.RATE_LOGIN_PER_IP, baseLimits.login.perIp.limit),
+      perSubnet: r(process.env.RATE_LOGIN_PER_SUBNET, baseLimits.login.perSubnet.limit),
+      perAccount: baseLimits.login.perAccount,
+      global: r(process.env.RATE_LOGIN_GLOBAL, baseLimits.login.global.limit)
+    },
+    adminLogin: {
+      perIp: r(process.env.RATE_ADMIN_LOGIN_PER_IP, baseLimits.adminLogin.perIp.limit),
+      perSubnet: r(process.env.RATE_ADMIN_LOGIN_PER_SUBNET, baseLimits.adminLogin.perSubnet.limit),
+      global: r(process.env.RATE_ADMIN_LOGIN_GLOBAL, baseLimits.adminLogin.global.limit)
+    },
+    refresh: {
+      perIp: r(process.env.RATE_REFRESH_PER_IP, baseLimits.refresh.perIp.limit),
+      global: r(process.env.RATE_REFRESH_GLOBAL, baseLimits.refresh.global.limit)
+    },
+    submitQuery: {
+      perIp: r(process.env.RATE_QUERY_PER_IP, baseLimits.submitQuery.perIp.limit),
+      perSubnet: r(process.env.RATE_QUERY_PER_SUBNET, baseLimits.submitQuery.perSubnet.limit),
+      perAccount: r(process.env.RATE_QUERY_PER_ACCT, baseLimits.submitQuery.perAccount.limit),
+      perRoute: r(process.env.RATE_QUERY_PER_ROUTE, baseLimits.submitQuery.perRoute.limit),
+      global: r(process.env.RATE_QUERY_GLOBAL, baseLimits.submitQuery.global.limit)
+    }
+  }
+}
+
 export function createApp({
   store = defaultStore,
   stateStore = null,
@@ -59,8 +93,7 @@ export function createApp({
   adminPassword,
   originSecret,
   requireOriginSecret,
-  requireSignedEdge,
-  enforceEncrypted,
+  trustedProxies = null,
   customLimits
 } = {}) {
   const baseSecret = signingKey || process.env.SIGN_SECRET || process.env.JWT_KEY || crypto.randomBytes(32).toString('hex')
@@ -75,14 +108,14 @@ export function createApp({
     rawKeyRing: process.env.ADMIN_SIGN_SECRETS || '',
     contextInfo: 'matrix-admin-jwt-v1'
   })
-  const csrfSecret = deriveHkdfHex(adminBaseSecret, 'matrix-admin-csrf-v1')
+  const defenseKeyring = process.env.SESSION_KEYS || adminRing.keys
   const outputSeedKey = deriveHkdfHex(process.env.OUTPUT_SEED_SECRET || baseSecret, 'matrix-output-seed-v1')
   const parsedAnchor = process.env.OUTPUT_ANCHOR_ISO ? Date.parse(process.env.OUTPUT_ANCHOR_ISO) : NaN
   const outputAnchorMs = Number.isFinite(parsedAnchor) ? parsedAnchor : undefined
 
   const maxSessions = Number(process.env.MAX_SESSIONS) || 3
   const adminIdleTtlSec = Number(process.env.ADMIN_IDLE_TTL_SEC) || 7200
-  const rateLimits = customLimits || limits
+  const rateLimits = customLimits || buildAppRateLimits()
   const auditFile = process.env.AUDIT_FILE || path.join(__dirname, 'data', 'audit.log')
   if (auditFile) {
     fs.mkdirSync(path.dirname(path.resolve(auditFile)), { recursive: true })
@@ -90,19 +123,18 @@ export function createApp({
 
   const getAdminPass = () => adminPassword ?? process.env.ADMIN_PASSWORD ?? ''
   const getOriginSecret = () => originSecret ?? process.env.ORIGIN_SECRET ?? ''
-  // P0: 生产环境默认强制要求配置并验证 ORIGIN_SECRET（除非显式设置 REQUIRE_ORIGIN_SECRET=false）
   const getRequireOrigin = () => {
     if (requireOriginSecret !== undefined) return Boolean(requireOriginSecret)
     if (process.env.REQUIRE_ORIGIN_SECRET === 'false') return false
     return process.env.REQUIRE_ORIGIN_SECRET === 'true' || process.env.NODE_ENV === 'production'
   }
-  const getRequireSignedEdge = () =>
-    requireSignedEdge ?? (process.env.REQUIRE_SIGNED_EDGE === 'true')
-  const requireEncrypted = enforceEncrypted ?? (process.env.ENFORCE_ENCRYPTED_PAYLOAD !== 'false')
+
   const basePowBits = process.env.POW_BITS !== undefined ? Number(process.env.POW_BITS) : 16
   const globalAdminFailLimit = Number(process.env.GLOBAL_ADMIN_FAIL_PER_MIN) || 12
   const globalLoginFailLimit = Number(process.env.GLOBAL_LOGIN_FAIL_PER_MIN) || 40
   const extraAllowedHosts = (process.env.ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean)
+  const envProxies = (process.env.TRUSTED_PROXIES || '').split(',').map(s => s.trim()).filter(Boolean)
+  const effectiveTrustedProxies = trustedProxies ?? (envProxies.length ? envProxies : null)
 
   if (getRequireOrigin() && !getOriginSecret()) {
     console.warn('[SECURITY] Production fail-closed active: ORIGIN_SECRET is not set; non-health requests will return 403 ORIGIN_FORBIDDEN.')
@@ -111,21 +143,21 @@ export function createApp({
   const alert = e => console.warn('[ALERT]', JSON.stringify(e))
   const fail = (res, status, error, extra = {}) => res.status(status).json({ error, ...extra })
 
-  // P1: 当配置了 REDIS_URL 或传入共享 stateStore 时，限流、握手、Nonce 与后台会话自动走跨实例共享存储
   const sharedStateStore = stateStore || (redisUrl ? createRedisDefenseStore(redisUrl) : store)
 
   const defense = createWebDefenseKit({
     store: sharedStateStore,
     originSecret: getOriginSecret,
-    requireOriginSecret: getRequireOrigin,
-    requireSignedEdge: getRequireSignedEdge,
+    keyring: defenseKeyring,
+    requireEdge: getRequireOrigin,
+    trustedProxies: effectiveTrustedProxies,
     powBits: basePowBits,
-    enforceEncrypted: requireEncrypted,
-    csrfSecret,
-    defaultCsp: FRONTEND_CSP,
-    healthPaths: ['/api/health']
+    csp: FRONTEND_CSP,
+    rateLimits,
+    healthPaths: ['/api/health'],
+    deferEdgeCheck: true
   })
-  const { limiter, csrfTokens } = defense
+  const { limiter } = defense
 
   const tokens = makeTokenService({
     db: store.db,
@@ -134,37 +166,24 @@ export function createApp({
     keyRing: userKeyRing,
     rawKeyRing: process.env.SIGN_SECRETS || ''
   })
-  const risk = makeRiskControl({ redis: sharedStateStore.redis, db: store.db, alert })
+  const risk = makeRiskControl({ store: sharedStateStore, db: store.db, alert })
 
   const app = express()
   app.disable('x-powered-by')
-
-  const trustHops = Number(process.env.TRUST_PROXY_HOPS)
-  if (Number.isInteger(trustHops) && trustHops >= 1) {
-    app.set('trust proxy', trustHops)
-  } else if (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1') {
-    app.set('trust proxy', 1)
-  }
-
+  app.use(defense.securityHeaders)
   app.use(defense.originGuard)
   app.use('/api', defense.apiWriteGuard)
-  app.use(express.json({
-    limit: '16kb',
-    strict: true,
-    verify: (req, _, buf) => {
-      req.rawBody = buf.toString('utf8')
-    }
-  }))
-  app.use(defense.securityHeaders)
+  app.use(express.json({ limit: '32kb', strict: true }))
 
   function requireAuth(req, res, next) {
     const authHeader = req.get('authorization') || ''
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
     if (!token || token.length > 1024) return fail(res, 401, 'SESSION_EXPIRED')
-    const { ok, payload, session, reason } = tokens.verifyAccessToken(token)
+    const { ok, payload, session, sessionKey, reason } = tokens.verifyAccessToken(token)
     if (!ok) return fail(res, 401, reason || 'SESSION_EXPIRED')
     req.auth = payload
     req.session = session
+    req.sessionKey = sessionKey
     next()
   }
 
@@ -201,7 +220,6 @@ export function createApp({
 
   const requireAdminCsrf = defense.requireCsrf('x-admin-action', {
     allowedHosts: extraAllowedHosts,
-    tokenService: csrfTokens,
     resolveBindings: resolveAdminCsrfBindings
   })
 
@@ -222,7 +240,7 @@ export function createApp({
         await sharedStateStore.del(`admin:sess:${payload.jti}`)
         return fail(res, 401, 'ADMIN_UNAUTHORIZED')
       }
-      if (savedSess.ua && hashUaFingerprint(req.get('user-agent') || '') !== savedSess.ua) {
+      if (savedSess.ua && uaTag(req.get('user-agent') || '') !== savedSess.ua) {
         return fail(res, 401, 'ADMIN_UNAUTHORIZED')
       }
       const now = Date.now()
@@ -247,7 +265,7 @@ export function createApp({
     if (!/^[0-9a-f]{32}$/i.test(seed)) {
       seed = crypto.randomBytes(16).toString('hex')
     }
-    const isSecure = req.secure || (req.proxyTrusted && (req.get('x-forwarded-proto') || '').toLowerCase() === 'https')
+    const isSecure = req.secure || (req.edgeAuthenticated && (req.get('x-forwarded-proto') || '').toLowerCase() === 'https')
     res.append(
       'Set-Cookie',
       `admin_csrf_seed=${seed}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7200${isSecure ? '; Secure' : ''}`
@@ -263,90 +281,90 @@ export function createApp({
   app.post(
     '/api/auth/handshake',
     limiter.middleware(rateLimits.handshake),
-    defense.createHandshakeHandler({ ipFailKeyPrefix: 'loginfail:', globalScope: 'user_login' })
+    defense.createHandshakeHandler({ failPrefix: 'loginfail:', scope: 'user_login' })
   )
 
-  // ==================== 业务鉴权与查询接口 ====================
-  app.post('/api/auth/login', limiter.middleware(rateLimits.login), async (req, res) => {
-    const ipFailKey = `loginfail:${req.clientIp}`
-    if (await limiter.isLocked(ipFailKey, 'user_login', req.clientIp)) {
-      return fail(res, 429, 'RATE_LIMITED')
-    }
+  // ==================== 业务鉴权与纯 AEAD 查询接口 ====================
+  app.post(
+    '/api/auth/login',
+    limiter.middleware(rateLimits.login),
+    defense.withHandshakeEnvelope(async (req, res) => {
+      const ipFailKey = `loginfail:${ipKey(req.clientIp)}`
+      if (await limiter.isLocked(ipFailKey, req.clientIp, 'user_login')) {
+        res.set('Retry-After', '60')
+        return fail(res, 429, 'RATE_LIMITED', { retryAfter: 60 })
+      }
 
-    const unwrapped = await defense.unwrapHandshakeBody(req, res)
-    if (!unwrapped) return
-    const { data: bodyData, keyBuf, aadBase } = unwrapped
-
-    const rawCode = bodyData?.authCode
-    const authCode = sanitizePlainText(rawCode, 80)
-    if (!authCode || authCode.length > 64) {
-      const { fails, lockoutSec, lockedNow } = await limiter.recordLoginFailure(ipFailKey, {
-        ip: req.clientIp,
-        globalScope: 'user_login',
-        globalMaxPerMin: globalLoginFailLimit
-      })
-      if (lockoutSec > 0) res.set('Retry-After', String(lockoutSec))
-      await progressiveJitter(fails)
-      if (lockedNow) return fail(res, 429, 'RATE_LIMITED', { retryAfter: lockoutSec || 60 })
-      return fail(res, 401, 'INVALID_CREDENTIALS')
-    }
-
-    const lookup = store.db.findEmployeeByAuthCode(authCode)
-    if (!lookup.ok) {
-      const trap = classifyHoneypotCredential(authCode)
-      if (trap.matched) {
-        const { lockoutSec } = await limiter.tripHoneypot(ipFailKey, {
+      const authCode = sanitizePlainText(req.plainBody?.authCode, 80)
+      if (!authCode || authCode.length > 64) {
+        const { fails, lock } = await limiter.recordFailure(ipFailKey, {
           ip: req.clientIp,
-          globalScope: 'user_login',
-          banSec: trap.banSec,
-          affectSubnet: trap.affectSubnet
+          scope: 'user_login',
+          globalMax: globalLoginFailLimit
         })
-        res.set('Retry-After', String(lockoutSec))
-        await alert({ type: 'HONEYPOT_TRIPPED', kind: trap.kind, ip: req.clientIp, sample: authCode.slice(0, 24) })
-        await progressiveJitter(3)
-        return fail(res, 429, 'RATE_LIMITED', { retryAfter: lockoutSec })
+        if (lock > 0) res.set('Retry-After', String(lock))
+        await progressiveJitter(fails)
+        if (lock) return fail(res, 429, 'RATE_LIMITED', { retryAfter: lock })
+        return fail(res, 401, 'INVALID_CREDENTIALS')
       }
 
-      const { fails, lockoutSec, lockedNow } = await limiter.recordLoginFailure(ipFailKey, {
+      const lookup = store.db.findEmployeeByAuthCode(authCode)
+      if (!lookup.ok) {
+        const trap = classifyHoneypotCredential(authCode)
+        if (trap.matched) {
+          const { lock } = await limiter.ban(ipFailKey, {
+            ip: req.clientIp,
+            scope: 'user_login',
+            sec: trap.banSec,
+            subnetWeight: trap.subnetWeight
+          })
+          res.set('Retry-After', String(lock))
+          await alert({ type: 'HONEYPOT_TRIPPED', kind: trap.kind, ip: req.clientIp, sample: authCode.slice(0, 24) })
+          await progressiveJitter(3)
+          return fail(res, 429, 'RATE_LIMITED', { retryAfter: lock })
+        }
+
+        const { fails, lock } = await limiter.recordFailure(ipFailKey, {
+          ip: req.clientIp,
+          scope: 'user_login',
+          globalMax: globalLoginFailLimit
+        })
+        if (lock > 0) res.set('Retry-After', String(lock))
+        await progressiveJitter(fails)
+        if (lock) {
+          return fail(res, 429, 'RATE_LIMITED', { retryAfter: lock })
+        }
+        if (fails <= 1 && (lookup.reason === 'TOKEN_EXHAUSTED' || lookup.reason === 'TOKEN_DISABLED' || lookup.reason === 'TOKEN_EXPIRED')) {
+          return fail(res, 403, lookup.reason)
+        }
+        return fail(res, 401, 'INVALID_CREDENTIALS')
+      }
+
+      await limiter.clear(ipFailKey)
+
+      const { employee, card } = lookup
+      const issued = tokens.issueTokens(employee.id, 'query', {
         ip: req.clientIp,
-        globalScope: 'user_login',
-        globalMaxPerMin: globalLoginFailLimit
+        userAgent: sanitizePlainText(req.get('user-agent') || '', 256),
+        tokenCode: card.code
       })
-      if (lockoutSec > 0) res.set('Retry-After', String(lockoutSec))
-      await progressiveJitter(fails)
-      if (lockedNow) {
-        return fail(res, 429, 'RATE_LIMITED', { retryAfter: lockoutSec || 60 })
-      }
-      if (fails <= 1 && (lookup.reason === 'TOKEN_EXHAUSTED' || lookup.reason === 'TOKEN_DISABLED' || lookup.reason === 'TOKEN_EXPIRED')) {
-        return fail(res, 403, lookup.reason)
-      }
-      return fail(res, 401, 'INVALID_CREDENTIALS')
-    }
 
-    await limiter.clearLoginFailures(ipFailKey)
+      const revoked = store.db.enforceSessionLimit(employee.id, maxSessions)
+      if (revoked > 0) {
+        await alert({ type: 'SESSION_LIMIT', employeeId: employee.id, revoked })
+      }
+      await risk.checkImpossibleTravel(employee.id, { ip: req.clientIp, geo: req.geo })
 
-    const { employee, card } = lookup
-    const issued = tokens.issueTokens(employee.id, 'query', {
-      ip: req.clientIp,
-      userAgent: sanitizePlainText(req.get('user-agent') || '', 256),
-      tokenCode: card.code
+      res.sendEnvelope({
+        accessToken: issued.accessToken,
+        refreshToken: issued.refreshToken,
+        sessionId: issued.sessionId,
+        expiresIn: issued.expiresIn,
+        sessionKey: issued.sessionKey,
+        remainingUses: Math.max(0, card.max_uses - card.used_count)
+      })
     })
-
-    const revoked = store.db.enforceSessionLimit(employee.id, maxSessions)
-    if (revoked > 0) {
-      await alert({ type: 'SESSION_LIMIT', employeeId: employee.id, revoked })
-    }
-    await risk.checkImpossibleTravel(employee.id, { ip: req.clientIp, geo: req.geo })
-
-    defense.sendEnvelopeOrJson(res, {
-      accessToken: issued.accessToken,
-      refreshToken: issued.refreshToken,
-      sessionId: issued.sessionId,
-      expiresIn: issued.expiresIn,
-      signingSecret: issued.signingSecret,
-      remainingUses: Math.max(0, card.max_uses - card.used_count)
-    }, keyBuf, aadBase)
-  })
+  )
 
   app.post('/api/auth/refresh', limiter.middleware(rateLimits.refresh), defense.withHandshakeEnvelope(async (req, res) => {
     const refreshToken = sanitizePlainText(req.plainBody?.refreshToken, 256)
@@ -365,16 +383,23 @@ export function createApp({
       refreshToken: result.refreshToken,
       sessionId: result.sessionId,
       expiresIn: result.expiresIn,
-      signingSecret: result.signingSecret
+      sessionKey: result.sessionKey
     })
   }))
 
   app.post(
+    '/api/auth/logout',
+    ...defense.protectBusinessRoute({ session: requireAuth }),
+    async (req, res) => {
+      tokens.revokeFamily(req.auth.fid || req.auth.sid)
+      res.sendEnvelope({ ok: true })
+    }
+  )
+
+  app.post(
     '/api/query/submit',
-    requireAuth,
     ...defense.protectBusinessRoute({
-      resolveSecret: req => store.db.getSessionSecret(req.auth.sid),
-      resolveSessionId: req => req.auth.sid,
+      session: requireAuth,
       rateLimit: rateLimits.submitQuery
     }),
     async (req, res) => {
@@ -464,27 +489,27 @@ export function createApp({
     if (!adminPass) {
       return fail(res, 503, 'ADMIN_NOT_CONFIGURED')
     }
-    const failKey = `adminfail:${req.clientIp}`
-    if (await limiter.isLocked(failKey, 'admin_login', req.clientIp)) {
+    const failKey = `adminfail:${ipKey(req.clientIp)}`
+    if (await limiter.isLocked(failKey, req.clientIp, 'admin_login')) {
       return fail(res, 429, 'RATE_LIMITED')
     }
     const rawPass = req.body?.password
     if (typeof rawPass !== 'string' || !rawPass || rawPass.length > 128 || !safeEqualString(rawPass, adminPass)) {
-      const { fails, lockoutSec, lockedNow } = await limiter.recordLoginFailure(failKey, {
+      const { fails, lock } = await limiter.recordFailure(failKey, {
         ip: req.clientIp,
-        globalScope: 'admin_login',
-        globalMaxPerMin: globalAdminFailLimit,
-        strict: true
+        scope: 'admin_login',
+        globalMax: globalAdminFailLimit,
+        subnetMax: 6,
+        tiers: [[5, 900], [3, 180]]
       })
-      if (lockoutSec > 0) res.set('Retry-After', String(lockoutSec))
+      if (lock > 0) res.set('Retry-After', String(lock))
       await alert({ type: 'ADMIN_LOGIN_FAILED', ip: req.clientIp })
       await progressiveJitter(fails)
-      if (lockedNow) return fail(res, 429, 'RATE_LIMITED', { retryAfter: lockoutSec || 180 })
+      if (lock) return fail(res, 429, 'RATE_LIMITED', { retryAfter: lock })
       return fail(res, 401, 'INVALID_ADMIN_PASSWORD')
     }
-    await limiter.clearLoginFailures(failKey)
+    await limiter.clear(failKey)
 
-    // 防会话固定 (Session Fixation)：登录成功后立即作废可能携带的旧后台会话标识
     const prevPayload = decodeVerifiedAdminJwt(req)
     if (prevPayload?.jti) {
       await sharedStateStore.del(`admin:sess:${prevPayload.jti}`)
@@ -496,7 +521,7 @@ export function createApp({
     const epoch = await getAdminEpoch()
     await sharedStateStore.set(
       `admin:sess:${jti}`,
-      { ip: req.clientIp, ua: hashUaFingerprint(req.get('user-agent') || ''), at: now, lastActiveAt: now, epoch },
+      { ip: req.clientIp, ua: uaTag(req.get('user-agent') || ''), at: now, lastActiveAt: now, epoch },
       ttlSec
     )
 
@@ -505,12 +530,12 @@ export function createApp({
       algorithm: 'HS256',
       keyid: adminRing.activeKid
     })
-    const isSecure = req.secure || (req.proxyTrusted && (req.get('x-forwarded-proto') || '').toLowerCase() === 'https')
+    const isSecure = req.secure || (req.edgeAuthenticated && (req.get('x-forwarded-proto') || '').toLowerCase() === 'https')
     res.setHeader(
       'Set-Cookie',
       `admin_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttlSec}${isSecure ? '; Secure' : ''}`
     )
-    const sessionCsrfToken = csrfTokens.issue(`sess:${jti}`)
+    const sessionCsrfToken = defense.issueCsrfToken(`sess:${jti}`)
     res.json({ ok: true, expiresIn: ttlSec, csrfToken: sessionCsrfToken })
   })
 
@@ -521,7 +546,7 @@ export function createApp({
     }
     const seed = ensurePreauthSeedCookie(req, res)
     res.append('Set-Cookie', 'admin_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
-    res.json({ ok: true, csrfToken: csrfTokens.issue(`pre:${seed}`) })
+    res.json({ ok: true, csrfToken: defense.issueCsrfToken(`pre:${seed}`) })
   })
 
   app.post('/api/admin/sessions/revoke-all', requireAdminCsrf, requireAdmin, async (req, res) => {
@@ -531,14 +556,14 @@ export function createApp({
     const seed = ensurePreauthSeedCookie(req, res)
     res.append('Set-Cookie', 'admin_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
     await alert({ type: 'ADMIN_REVOKE_ALL', ip: req.clientIp, epoch: nextEpoch })
-    res.json({ ok: true, epoch: nextEpoch, csrfToken: csrfTokens.issue(`pre:${seed}`) })
+    res.json({ ok: true, epoch: nextEpoch, csrfToken: defense.issueCsrfToken(`pre:${seed}`) })
   })
 
   app.get('/api/admin/me', requireAdmin, (req, res) => {
     res.json({
       ok: true,
       role: 'admin',
-      csrfToken: csrfTokens.issue(`sess:${req.admin.jti}`)
+      csrfToken: defense.issueCsrfToken(`sess:${req.admin.jti}`)
     })
   })
 
@@ -585,13 +610,13 @@ export function createApp({
     const activeAdmin = decodeVerifiedAdminJwt(req)
     let pageCsrfToken = ''
     if (activeAdmin?.jti) {
-      pageCsrfToken = csrfTokens.issue(`sess:${activeAdmin.jti}`)
+      pageCsrfToken = defense.issueCsrfToken(`sess:${activeAdmin.jti}`)
     } else {
       const seed = ensurePreauthSeedCookie(req, res)
-      pageCsrfToken = csrfTokens.issue(`pre:${seed}`)
+      pageCsrfToken = defense.issueCsrfToken(`pre:${seed}`)
     }
 
-    const upgradeHttps = req.secure || (req.proxyTrusted && (req.get('x-forwarded-proto') || '').toLowerCase() === 'https')
+    const upgradeHttps = req.secure || (req.edgeAuthenticated && (req.get('x-forwarded-proto') || '').toLowerCase() === 'https')
     res.setHeader('Content-Security-Policy', buildStrictNonceCsp(cspNonce, { allowDataImg: true, upgradeHttps }))
 
     const html = fs.readFileSync(ADMIN_HTML, 'utf8')

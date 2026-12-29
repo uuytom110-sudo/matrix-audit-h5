@@ -1,105 +1,73 @@
-# 多平台账号举报查询系统（单体全栈加固版）
+# 多平台账号举报查询系统（单体全栈加固版 v2.3 Unified）
 
-基于 **Vue 3 + Vite + Tailwind CSS + Express 5 + better-sqlite3** 构建的单体可一键部署全栈应用，内置 **ECDH + AES-256-GCM 应用层防抓包加密**、**SQLite 事务级卡密核销** 与 **独立网页卡密管理后台 (`/admin`)**。
+基于 **Vue 3 + Vite + Tailwind CSS + Express 5 + better-sqlite3** 构建的单体可一键部署全栈应用，单源复用 [`defense-template/`](./defense-template) 纯 AEAD 抗抓包与抗 AI 爆破安全套件，内置 **ECDH P-256 + AES-256-GCM 纯 AEAD 双向加密**、**零密钥上线路 `X-Edge-Auth` 边缘证明**、**SQLite `BEGIN IMMEDIATE` 事务级卡密核销**、**确定性稳定报告引擎** 与 **独立网页卡密管理后台 (`/admin`)**。
 
 ---
 
 ## 目录结构
 
 ```text
-├── defense-template/          # 可独立提取复用的全栈轻量化防抓包与抗 AI 爆破核心套件（项目自身单源共用）
-│   ├── client/secureClient.js # 框架无关前端加密通信 SDK（原生 API 快照、零分配 PoW、双向密文与透明重试）
-│   ├── server/defenseKit.js   # Express 一键防御套件（源站校验、五维限流、自适应 PoW、蜜罐诱捕、爬虫阻断）
-│   └── server/storeAdapter.js # 零依赖内存 / better-sqlite3 持久化存储适配器
+├── defense-template/          # 单源共用的全栈轻量化防抓包与抗 AI 爆破核心套件 (v2.3 Unified)
+│   ├── client/
+│   │   ├── secureClient.js    # 纯 AEAD 前端通信 SDK（响应绑定请求 IV 防掉包 + 单飞刷新锁 + CSRF 透传）
+│   │   └── utils/powSolver.js # 零堆分配 + 首块 Midstate 预计算非阻塞 SHA-256 PoW 求解器
+│   └── server/
+│       ├── defenseKit.js      # 统一安全防线装配层（源站校验、自适应 PoW、纯 AEAD 信道、分级蜜罐）
+│       ├── store.js           # 8 原语统一异步状态存储（Memory PINNED / SQLite IMMEDIATE / Redis Cluster 单键 Lua）
+│       └── primitives/        # net / envelope / rateLimiter / sessions / web / redisClient 六大零依赖原语
 ├── deploy/
-│   └── cloudflare-worker.js   # Cloudflare Worker 边缘零成本限流、扫描器/爬虫拦截与休眠容器自动唤醒脚本
+│   └── cloudflare-worker.js   # Cloudflare Worker 边缘网关（X-Edge-Auth 零密钥上线路 HMAC、防路径覆写、边缘限流、休眠自动唤醒）
 ├── server/
 │   ├── admin/
-│   │   └── index.html         # 独立网页卡密管理后台（纯 DOM 渲染 + 动态 Nonce CSP）
+│   │   └── index.html         # 独立网页卡密管理后台（纯 DOM 渲染 + 脚本/样式双零 unsafe-inline 动态 Nonce CSP）
 │   ├── scripts/
-│   │   └── genTokens.js       # CLI 批量生成 80-bit 高熵卡密脚本（写入 SQLite 并导出 tokens.txt）
-│   ├── app.js                 # Express 业务路由与后台接口（单源复用 defense-template 核心）
+│   │   ├── genTokens.js       # CLI 批量生成 80-bit 高熵卡密脚本（写入 SQLite 并以 0o600 导出 tokens.txt）
+│   │   └── securityScan.js    # 自动化静态代码、运行期 fail-closed 与生产构建产物合规扫描器
+│   ├── tests/
+│   │   ├── protocolAndUnit.test.js       # 代理边界、IPv6 /64+/48、密钥轮换与纯 AEAD 密码学协议单元测试
+│   │   └── concurrencyAndCluster.test.js # 高并发压测与真实 TCP RESP2 Redis 双实例集群联防测试
+│   ├── app.js                 # Express 业务路由与管理后台接口（单源复用 defense-template）
 │   ├── index.js               # 服务启动入口
-│   ├── mockEngine.js          # 五大平台（微信/QQ/抖音/快手/小红书）0–10 条随机抖动与强遮挡单源数据引擎
-│   ├── payloadCrypto.js       # 一次性阅后即焚 ECDH + 防预囤积配额锁 + SHA-256 PoW + AES-256-GCM 模块
-│   ├── rateLimiter.js         # 全局/子网(/24)/IP/账号/接口五维限流、波次指数熔断与蜜罐封禁
-│   ├── requestSigning.js      # HMAC-SHA256 签名 + 60s 时间窗 + 严格定长原子 Nonce 防重放
+│   ├── mockEngine.js          # 五大平台（微信/QQ/抖音/快手/小红书）HKDF 加盐确定性稳定报告生成引擎
 │   ├── riskControl.js         # 并发会话控制、查询突增告警与审计入库
-│   ├── smoke.js               # 27 项全链路自动化安全、轻量化与抗 AI 爆破冒烟测试
-│   ├── store.js               # SQLite (WAL 模式) 持久化存储、原子事务扣次与过期数据自动回收
-│   └── tokenService.js        # 短效 JWT + 一次性 Refresh Token 轮换（复用即家族吊销）
+│   ├── smoke.js               # 21 项全链路安全、产出层稳定性与抗 AI 爆破端到端回归测试
+│   ├── store.js               # SQLite (WAL + IMMEDIATE 事务) 卡密核销、会话持久化与统一 KV 存储
+│   └── tokenService.js        # 多密钥环 (kid) JWT + 会话密钥实时派生（永不落库）+ 一次性 Refresh 轮换
 ├── src/
-│   ├── api/                   # 轻量业务请求调度与错误提示映射（单源复用 secureClient 与 mockEngine）
-│   ├── components/            # 五平台切换栏、查询表单、9 步进度弹窗、流式结果弹窗
-│   ├── utils/
-│   │   ├── antiDebug.js       # 原生 fetch/WebCrypto 早期快照锁定与生产态反调试防护（兼容严格 CSP）
-│   │   └── powSolver.js       # 零堆内存分配 + 首块 Midstate 预计算极速非阻塞 SHA-256 PoW 求解器
-│   ├── App.vue                # 前端主视图
-│   ├── main.js                # 前端挂载入口
-│   ├── platforms.js           # 五大平台（微信/QQ/抖音/快手/小红书）主题与文案配置
-│   ├── rules.js               # 前后端共用的平台账号格式校验规则
+│   ├── api/                   # 轻量业务请求适配器（单源复用 defense-template/client/secureClient.js）
+│   ├── components/            # 五平台切换栏、查询表单、9 步进度弹窗、严格时间倒序流式结果弹窗
+│   ├── utils/                 # 原生 API 快照锁定 (antiDebug.js) 与单源 PoW 导出
+│   ├── App.vue / main.js      # 前端主视图与入口
+│   ├── platforms.js / rules.js# 五大平台主题配置与前后端共用账号校验规则
 │   └── style.css              # Tailwind 与液态玻璃动效样式
-├── .dockerignore
-├── .env.example               # 环境变量配置说明模板
-├── .gitignore
-├── Dockerfile                 # 生产单容器镜像（自动构建前端并剔除 devDependencies）
-├── package.json
-└── vite.config.js             # 聚合安全块单次 RC4 + 对象键混淆（总 JS 仅 ~141KB / Gzip ~61KB，零敏感头明文）
+├── .env.example               # 环境变量配置模板
+├── Dockerfile                 # 生产单容器镜像（非特权 USER node + 自动剔除 devDependencies）
+└── vite.config.js             # 聚合安全块单次 RC4 + 对象键混淆（总 JS ~140KB / Gzip ~60KB，零协议头暴露）
 ```
 
 ---
 
-## 核心安全与轻量化抗 AI 爆破特性
+## 核心安全、稳定性与轻量化特性
 
-1. **防 HTTPS 抓包明文泄露 + 聚合轻量化混淆（ECDH + AES-256-GCM）**
-   - 每次登录/刷新均独立协商一次性阅后即焚 ECDH P-256 密钥（`1 hid = 1 request` 事务读取即销毁，封死多线程复用握手密钥），业务接口全程 `{ v: 1, iv, e }` 双向密文信封传输。
-   - 前端将全部安全通信模块聚合为单一 `sec` 块执行单次 RC4 + `transformObjectKeys` 混淆（隐匿全部接口路径与 `X-Envelope-Id` / `X-PoW-Nonce` 等自定义协议头），总 JS 从 `226KB` 压降至 `141KB`（Gzip `61.2KB`，缩减超 `41%`），且 100% 树摇剥离开发 Mock 代码。
-2. **多维抗 AI 自动化爆破（极速零分配 PoW + 子网联防 + 防囤积锁 + 蜜罐诱捕）**
-   - 前端首块预计算零分配求解器 16-bit 仅需 `~50ms`；服务端根据 `单 IP 失败 + /24 子网失败 + 全局波次 + 请求头异常度` 四维动态抬升难度至最高 `21 bits`，并在单 IP 未核销握手达 `4` 个时直接阻断离线预囤积。
-   - 内置自动化工具 UA（`python-requests`、`HeadlessChrome`、`Playwright`、`curl` 等）与跨站 `Sec-Fetch-Site` 前置拦截；命中 SQLi 载荷或生产未启用的蜜罐诱饵码（如 `DEMO-2026`）**首包即封禁 30 分钟**；连续试探自动抹平卡密状态码消除枚举侧信道。
-3. **80-bit 高熵卡密与事务级零超扣核销**
-   - 默认生成 `PREFIX-XXXX-XXXX-XXXX-XXXX-XXXX`（80-bit 随机熵）卡密，SQLite 事务级原子扣次，多线程并发抢扣零竞态。
-4. **纵深 Web 与边缘防护**
-   - 用户与管理员 JWT 密钥通过 HKDF 隔离，后台退出即时服务端吊销；`/admin` 动态随机 Nonce CSP + `SameSite=Strict; HttpOnly` Cookie + 防 CSRF。
-   - 配套 Cloudflare Worker 边缘 Isolate 零成本内存防洪限流 + `ORIGIN_SECRET` 锁死源站防直连绕过。
+1. **纯 AEAD 零冗余双向加密 + 单飞刷新锁（ECDH P-256 + AES-256-GCM）**
+   - 摒弃冗余的双重 HMAC 签名与 `rawBody` 内存缓冲，单次 `AES-256-GCM` 同时完成保密与认证：请求 AAD 绑定 `REQ\nMethod\nPath\nStamp`，响应 AAD 绑定 `RES\nMethod\nPath\nStamp\nReqIV`（彻底阻断响应互换攻击）；会话加密密钥由密钥环实时派生、**数据库中零加密密钥落库**。
+   - 客户端内置**单飞 (`pending`) 刷新/登录锁**，并发请求共享同一次握手与刷新；前端聚合 `sec` 安全块单次混淆，总 JS 仅 `~140KB`。
+2. **零密钥上线路边缘信任链（`X-Edge-Auth` + CIDR 边界 + 内网健康检查隔离）**
+   - Cloudflare Worker 对 `时间戳 + 客户端 IP + 方法 + 路径 + Host` 计算 HMAC 签名（`X-Edge-Auth: v1.<ts>.<hmac>`），`ORIGIN_SECRET` **本身永不在网络传输中出现**，支持逗号分隔双密钥无感轮换；`/api/health` 仅对边缘签名或容器内网 CIDR (`127.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10` 等) 开放。
+3. **跨实例 Cluster 兼容共享状态与 `O(1)` 由窄到宽短路限流**
+   - 统一 8 原语存储契约，支持单机 SQLite `BEGIN IMMEDIATE` 事务与零外部依赖 RESP2 TCP/TLS Redis（全部单键 Lua + `GETDEL` + ZSET 服务端 `TIME`）；`O(1)` 双窗加权计数按 `perIp -> perSubnet -> perAccount -> perRoute -> global` 逐层短路（单 IP 洪泛绝不消耗全局额度），IPv6 按 `/64` 个体与 `/48` 子网归并防廉价地址池轮换。
+   - **分级蜜罐**：高确信度扫描探针首包封禁 30 分钟并单次原子 `+4` 抬升子网警戒；公开演示码 (`DEMO-2026`) 误输仅单 IP 冷却 5 分钟，零误伤同网段正常用户。
+4. **确定性稳定产出与 80-bit 高熵卡密原子核销**
+   - 同一平台与账号跨会话、跨大小写反复查询返回 100% 一致的记录（基于 HKDF 服务端盐值 + `xoshiro128**` + 北京时间锚点），严格最新时间在前；SQLite `IMMEDIATE` 事务保证并发抢扣单次卡密零超扣。
 
 ---
 
-## 快速启动与部署
+## 快速启动与验证
 
-### 1. 本地安装与自检
 ```bash
 npm install
-cp .env.example .env   # 修改 SIGN_SECRET 与 ADMIN_PASSWORD
-
-# 运行 27 项全链路安全、轻量化与抗 AI 爆破冒烟测试
-npm run test:server
-```
-
-### 2. 开发模式
-```bash
-# 纯前端界面预览（默认演示卡密 DEMO-2026）
-npm run dev
-
-# 前后端完整加密联调
-npm run server      # 终端 1：启动后端 (127.0.0.1:8787)
-npm run dev:full    # 终端 2：启动前端 Vite 代理至后端
-```
-
-### 3. CLI 批量生成卡密（可选）
-```bash
-node server/scripts/genTokens.js --count 20 --uses 5 --days 30
-```
-
-### 4. 生产构建与单端口启动
-```bash
 npm run build
-npm start
+npm test
 ```
-启动后单端口同时提供：
-- 用户查询首页：`http://localhost:8787/`
-- 卡密管理后台：`http://localhost:8787/admin`
-- 健康检查接口：`http://localhost:8787/api/health`
 
-### 5. Docker / 云容器一键部署
-仓库根目录已内置 `Dockerfile`，在容器平台（如 SnapDeploy / Render / 自有 VPS）导入 GitHub 仓库并配置环境变量 `SIGN_SECRET` 与 `ADMIN_PASSWORD` 即可运行；如需通过 Cloudflare 自定义域名反向代理，参见 `deploy/cloudflare-worker.js`。
+生产环境变量说明详见 [`.env.example`](./.env.example)，边缘网关部署脚本详见 [`deploy/cloudflare-worker.js`](./deploy/cloudflare-worker.js)。

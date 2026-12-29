@@ -57,3 +57,14 @@ button.bg-brand:active{transform:scale(1.03,.97)}
 .mini{flex:none;min-width:44px;height:44px;font-size:13px;color:#475569;border-radius:12px}
 .mini:focus-visible{outline:2px solid rgb(var(--brand-rgb))}
 @keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+@media print{
+  body.report-open{background:#fff!important}
+  body.report-open #app>*:not(.mask){display:none!important}
+  body.report-open .mask{position:static!important;background:#fff!important;backdrop-filter:none!important;padding:0!important}
+  body.report-open .mask>.sheet{display:none!important}
+  body.report-open .report-overlay{position:static!important;background:#fff!important;backdrop-filter:none!important}
+  body.report-open .report-toolbar{display:none!important}
+  body.report-open .report-scroll{overflow:visible!important;padding:0!important}
+  body.report-open .report-paper{max-width:100%!important;border:none!important;box-shadow:none!important;background:#fff!important}
+  *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+}

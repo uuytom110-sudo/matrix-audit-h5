@@ -1,10 +1,10 @@
-// 基于 SQLite (better-sqlite3) 的持久化存储
-// 默认数据库路径: server/data/app.db，启动时自动建表
+// 基于 SQLite (better-sqlite3) 的业务持久化存储 + 统一 8 原语 BEGIN IMMEDIATE 防御状态存储
 import Database from 'better-sqlite3'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createSqliteDefenseStore } from '../defense-template/server/store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_DB_PATH = path.join(__dirname, 'data', 'app.db')
@@ -19,7 +19,6 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   sqlite.pragma('busy_timeout = 5000')
   sqlite.pragma('foreign_keys = ON')
 
-  // 启动自动建表：card_keys / refresh_sessions / kv_store / audit_logs
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS card_keys (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,13 +48,6 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     CREATE INDEX IF NOT EXISTS idx_refresh_sessions_family ON refresh_sessions(family_id);
     CREATE INDEX IF NOT EXISTS idx_refresh_sessions_emp ON refresh_sessions(employee_id);
 
-    CREATE TABLE IF NOT EXISTS kv_store (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_kv_expires ON kv_store(expires_at);
-
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       employee_id TEXT NOT NULL,
@@ -69,7 +61,6 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     CREATE INDEX IF NOT EXISTS idx_audit_emp_at ON audit_logs(employee_id, at);
   `)
 
-  // 可选初始化演示卡密（仅在 SEED_DEMO_TOKEN=true 时写入）
   if (process.env.SEED_DEMO_TOKEN === 'true') {
     const existing = sqlite.prepare('SELECT id FROM card_keys WHERE code = ?').get('DEMO-2026')
     if (!existing) {
@@ -80,203 +71,17 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     }
   }
 
-  // ---------- KV / Redis 兼容层（限流、Nonce 防重放、登录退避、异地位置缓存） ----------
-  const stmtKvGet = sqlite.prepare('SELECT value, expires_at FROM kv_store WHERE key = ?')
-  const stmtKvSet = sqlite.prepare(`
-    INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at
-  `)
-  const stmtKvDel = sqlite.prepare('DELETE FROM kv_store WHERE key = ?')
-  const stmtKvPrune = sqlite.prepare('DELETE FROM kv_store WHERE expires_at <= ?')
-  const stmtKvSetNx = sqlite.prepare(`
-    INSERT OR IGNORE INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)
-  `)
+  // 直接复用 defense-template 8 原语 BEGIN IMMEDIATE 原子存储契约
+  const kvStore = createSqliteDefenseStore(sqlite, { table: 'kv_store' })
 
   const stmtSessionPrune = sqlite.prepare(
     'DELETE FROM refresh_sessions WHERE expires_at <= ? OR (revoked = 1 AND created_at <= ?)'
   )
-
-  let ops = 0
-  function maybePrune() {
-    const n = ++ops
-    if (n % 150 === 0) {
+  let sessionOps = 0
+  function maybePruneSessions() {
+    if (++sessionOps % 400 === 0) {
       const now = Date.now()
-      stmtKvPrune.run(now)
-      if (n % 600 === 0) stmtSessionPrune.run(now, now - 86400 * 1000)
-    }
-  }
-
-  const kvIncrTx = sqlite.transaction((key, windowSec) => {
-    const now = Date.now()
-    const row = stmtKvGet.get(key)
-    if (!row || row.expires_at <= now) {
-      const exp = now + windowSec * 1000
-      stmtKvSet.run(key, '1', exp)
-      return 1
-    }
-    const next = (Number(row.value) || 0) + 1
-    stmtKvSet.run(key, String(next), row.expires_at)
-    return next
-  })
-
-  const kvSetNxTx = sqlite.transaction((key, value, ttlMs) => {
-    const now = Date.now()
-    const existing = stmtKvGet.get(key)
-    if (existing && existing.expires_at <= now) {
-      stmtKvDel.run(key)
-    }
-    const info = stmtKvSetNx.run(key, String(value), now + ttlMs)
-    return info.changes > 0
-  })
-
-  function get(key) {
-    maybePrune()
-    const row = stmtKvGet.get(key)
-    if (!row) return undefined
-    if (row.expires_at <= Date.now()) {
-      stmtKvDel.run(key)
-      return undefined
-    }
-    try { return JSON.parse(row.value) } catch { return row.value }
-  }
-
-  function set(key, value, ttlSec) {
-    maybePrune()
-    const exp = Date.now() + ttlSec * 1000
-    stmtKvSet.run(key, JSON.stringify(value), exp)
-    return true
-  }
-
-  const kvTakeTx = sqlite.transaction((key) => {
-    const row = stmtKvGet.get(key)
-    if (!row) return undefined
-    stmtKvDel.run(key)
-    if (row.expires_at <= Date.now()) return undefined
-    try { return JSON.parse(row.value) } catch { return row.value }
-  })
-
-  function take(key) {
-    maybePrune()
-    return kvTakeTx(key)
-  }
-
-  function del(key) {
-    stmtKvDel.run(key)
-    return true
-  }
-
-  const kvDecrTx = sqlite.transaction((key) => {
-    const now = Date.now()
-    const row = stmtKvGet.get(key)
-    if (!row || row.expires_at <= now) {
-      if (row) stmtKvDel.run(key)
-      return 0
-    }
-    const next = (Number(row.value) || 0) - 1
-    if (next <= 0) {
-      stmtKvDel.run(key)
-      return 0
-    }
-    stmtKvSet.run(key, String(next), row.expires_at)
-    return next
-  })
-
-  const kvIncrWindowTx = sqlite.transaction((key, windowSec) => {
-    const now = Date.now()
-    const row = stmtKvGet.get(key)
-    if (!row || row.expires_at <= now) {
-      const exp = now + windowSec * 1000
-      stmtKvSet.run(key, '1', exp)
-      return { count: 1, ttlSec: windowSec }
-    }
-    const next = (Number(row.value) || 0) + 1
-    stmtKvSet.run(key, String(next), row.expires_at)
-    return { count: next, ttlSec: Math.max(1, Math.ceil((row.expires_at - now) / 1000)) }
-  })
-
-  const kvAcquireQuotaTx = sqlite.transaction((key, maxLimit, ttlSec) => {
-    const now = Date.now()
-    const row = stmtKvGet.get(key)
-    const active = row && row.expires_at > now
-    const cur = active ? (Number(row.value) || 0) : 0
-    if (cur >= maxLimit) {
-      const ttl = active ? Math.max(1, Math.ceil((row.expires_at - now) / 1000)) : ttlSec
-      return { ok: false, count: cur, ttlSec: ttl }
-    }
-    if (!active) {
-      stmtKvSet.run(key, '1', now + ttlSec * 1000)
-      return { ok: true, count: 1, ttlSec }
-    }
-    const next = cur + 1
-    stmtKvSet.run(key, String(next), row.expires_at)
-    return { ok: true, count: next, ttlSec: Math.max(1, Math.ceil((row.expires_at - now) / 1000)) }
-  })
-
-  function setNx(key, value, ttlMs = 60000) {
-    maybePrune()
-    return kvSetNxTx(key, value, ttlMs)
-  }
-
-  function incrWindow(key, windowSec = 60) {
-    maybePrune()
-    return kvIncrWindowTx(key, windowSec)
-  }
-
-  function acquireQuota(key, maxLimit, ttlSec = 60) {
-    maybePrune()
-    return kvAcquireQuotaTx(key, maxLimit, ttlSec)
-  }
-
-  function releaseQuota(key) {
-    maybePrune()
-    return kvDecrTx(key)
-  }
-
-  function decr(key) {
-    maybePrune()
-    return kvDecrTx(key)
-  }
-
-  function incr(key, windowSec = 60) {
-    maybePrune()
-    return kvIncrTx(key, windowSec)
-  }
-
-  function expire(key, ttlSec) {
-    const row = stmtKvGet.get(key)
-    if (!row || row.expires_at <= Date.now()) return false
-    stmtKvSet.run(key, row.value, Date.now() + ttlSec * 1000)
-    return true
-  }
-
-  const redis = {
-    async get(key) {
-      const v = get(key)
-      return v === undefined ? null : (typeof v === 'string' ? v : JSON.stringify(v))
-    },
-    async set(key, value, ...args) {
-      let ttlMs = 60000
-      let nx = false
-      for (let i = 0; i < args.length; i++) {
-        const flag = String(args[i]).toUpperCase()
-        if (flag === 'PX') { ttlMs = Number(args[++i]) || ttlMs }
-        else if (flag === 'EX') { ttlMs = (Number(args[++i]) || 60) * 1000 }
-        else if (flag === 'NX') { nx = true }
-      }
-      if (nx) {
-        return kvSetNxTx(key, value, ttlMs) ? 'OK' : null
-      }
-      stmtKvSet.run(key, String(value), Date.now() + ttlMs)
-      return 'OK'
-    },
-    async incr(key) {
-      return kvIncrTx(key, 60)
-    },
-    async expire(key, sec) {
-      return expire(key, sec) ? 1 : 0
-    },
-    async del(key) {
-      return stmtKvDel.run(key).changes
+      stmtSessionPrune.run(now, now - 86400 * 1000)
     }
   }
 
@@ -325,7 +130,6 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     return { ok: true, card }
   }
 
-  // 数据库事务保证原子性扣减
   const consumeCardKeyTx = sqlite.transaction((code) => {
     const card = findCardKey(code)
     if (!card) return { ok: false, reason: 'INVALID_CREDENTIALS' }
@@ -351,7 +155,7 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   })
 
   function consumeCardKey(code) {
-    return consumeCardKeyTx(code)
+    return consumeCardKeyTx.immediate(code)
   }
 
   const createCardKeysTx = sqlite.transaction(({ count, maxUses, days, prefix = 'CK' }) => {
@@ -463,7 +267,6 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     updateCardKeyStatus,
     deleteCardKey,
 
-    // 兼容别名
     findAuthToken: findCardKey,
     validateAuthToken: validateCardKey,
     consumeAuthToken: consumeCardKey,
@@ -481,9 +284,10 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
 
     insertRefreshSession({
       sessionId, familyId, employeeId, cardCode = '', tokenCode = '', scope = 'query',
-      refreshHash, signingSecret, ip = '', userAgent = '',
+      refreshHash, signingSecret = 'derived', ip = '', userAgent = '',
       createdAt = Date.now(), expiresAt = Date.now() + 7 * 86400 * 1000
     }) {
+      maybePruneSessions()
       stmtInsertSession.run(
         sessionId,
         familyId || sessionId,
@@ -508,12 +312,6 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
       const row = stmtFindSession.get(sessionId)
       if (!row || row.revoked || row.expires_at <= Date.now()) return null
       return mapSession(row)
-    },
-
-    getSessionSecret(sessionId) {
-      const row = stmtFindSession.get(sessionId)
-      if (!row || row.revoked || row.expires_at <= Date.now()) return null
-      return row.signing_secret
     },
 
     revokeSession(sessionId) {
@@ -557,12 +355,12 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
       stmtInsertAudit.run(employeeId, sessionId || '', cardCode || tokenCode || '', platform || '', account || '', ip || '', at)
     },
 
-    getLastLoginLocation(employeeId) {
-      return get(`geo:last:${employeeId}`) || null
+    async getLastLoginLocation(employeeId) {
+      return (await kvStore.get(`geo:last:${employeeId}`)) || null
     },
 
-    setLastLoginLocation(employeeId, payload) {
-      set(`geo:last:${employeeId}`, payload, 30 * 86400)
+    async setLastLoginLocation(employeeId, payload) {
+      await kvStore.set(`geo:last:${employeeId}`, payload, 30 * 86400)
     }
   }
 
@@ -571,8 +369,12 @@ export function createStore(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   }
 
   return {
+    ...kvStore,
     mode: 'sqlite',
-    sqlite, redis, db, get, set, take, del, setNx, incrWindow, acquireQuota, releaseQuota, incr, decr, expire, close, dbPath
+    sqlite,
+    db,
+    close,
+    dbPath
   }
 }
 
@@ -595,13 +397,5 @@ function mapSession(row) {
 }
 
 export const defaultStore = createStore()
-export const get = defaultStore.get
-export const set = defaultStore.set
-export const take = defaultStore.take
-export const del = defaultStore.del
-export const incr = defaultStore.incr
-export const decr = defaultStore.decr
-export const expire = defaultStore.expire
-export const redis = defaultStore.redis
-export const db = defaultStore.db
 export const sqlite = defaultStore.sqlite
+export const db = defaultStore.db

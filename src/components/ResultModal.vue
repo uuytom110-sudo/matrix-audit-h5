@@ -1,8 +1,11 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import AuditReportSheet from './AuditReportSheet.vue'
+
 const props = defineProps({ platform: Object, account: String, records: Array })
 defineEmits(['close'])
 const list = ref([])
+const showReport = ref(false)
 const total = computed(() => props.records?.length || 0)
 const done = computed(() => list.value.length === total.value)
 const status = computed(() => done.value ? '查询完成' : list.value.length ? `查询中 ${list.value.length}/${total.value}` : '准备查询')
@@ -88,7 +91,32 @@ function tagClass(s) {
           </TransitionGroup>
         </template>
       </div>
-      <footer class="bg-white p-3"><button class="press w-full h-11 rounded-xl bg-brand text-white text-sm font-medium" @click="$emit('close')">{{ done || !total ? '完成' : '停止并关闭' }}</button></footer>
+      <footer class="bg-white p-3 flex gap-2.5">
+        <button
+          v-if="done || !total"
+          type="button"
+          class="press flex-1 h-11 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold"
+          @click="showReport = true"
+        >
+          生成核查报告单
+        </button>
+        <button
+          type="button"
+          class="press h-11 rounded-xl bg-brand text-white text-sm font-medium"
+          :class="done || !total ? 'flex-1' : 'w-full'"
+          @click="$emit('close')"
+        >
+          {{ done || !total ? '完成' : '停止并关闭' }}
+        </button>
+      </footer>
     </div>
+
+    <AuditReportSheet
+      v-if="showReport"
+      :platform="platform"
+      :account="account"
+      :records="records"
+      @close="showReport = false"
+    />
   </div>
 </template>

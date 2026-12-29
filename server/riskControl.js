@@ -1,7 +1,5 @@
-// 异常信号记录 + 风控动作。不做"设备指纹对抗",只做粗粒度、对正常用户无感的信号采集。
-export function makeRiskControl({ redis, db, alert /* (event) => 通知飞书/企业微信群 */ }) {
-
-  // 并发会话上限: 同一员工同时存在太多活跃 refresh session, 触发告警
+// 异常信号记录 + 风控动作（统一接入 8 原语共享状态存储 store，跨 SQLite / Redis 一致生效）
+export function makeRiskControl({ store, db, alert }) {
   async function checkConcurrentSessions(employeeId, maxSessions = 3) {
     const active = await db.countActiveSessions(employeeId)
     if (active > maxSessions) {
@@ -11,11 +9,9 @@ export function makeRiskControl({ redis, db, alert /* (event) => 通知飞书/�
     return true
   }
 
-  // 查询量突增: 和该员工过去 7 天的日均查询量比, 超过阈值倍数就先告警/标记降级
   async function checkQueryVolumeAnomaly(employeeId) {
     const key = `qvol:${employeeId}:${todayKey()}`
-    const today = await redis.incr(key)
-    if (today === 1) await redis.expire(key, 86400)
+    const today = await store.incr(key, 86400)
     const baseline = (await db.getAverageDailyQueries(employeeId, 7)) || 20
     if (today > baseline * 5) {
       await alert({ type: 'QUERY_VOLUME_SPIKE', employeeId, today, baseline })
@@ -24,7 +20,6 @@ export function makeRiskControl({ redis, db, alert /* (event) => 通知飞书/�
     return { anomaly: false }
   }
 
-  // 粗粒度异地检测: 只比较"城市/国家是否和上次登录差异很大 + 时间间隔短"
   async function checkImpossibleTravel(employeeId, { ip, geo }) {
     if (!geo || (!geo.city && !geo.country)) return { flagged: false }
     const last = await db.getLastLoginLocation(employeeId)
@@ -39,7 +34,6 @@ export function makeRiskControl({ redis, db, alert /* (event) => 通知飞书/�
     return { flagged: false }
   }
 
-  // 每次查询都落审计日志（SQLite audit_logs 表）
   async function auditQuery({ employeeId, sessionId, tokenCode, platform, account, owned = true, ip }) {
     await db.insertAuditLog({ employeeId, sessionId, tokenCode, platform, account, owned, ip, at: Date.now() })
   }

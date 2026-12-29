@@ -1,8 +1,9 @@
-// P3 验证体系 (4)：零依赖自动化静态安全与构建产物合规扫描器
+// P3 验证体系 (4)：零依赖自动化静态安全、运行期基线与构建产物合规扫描器
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createWebDefenseKit, STRICT_CSP } from '../../defense-template/server/defenseKit.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
@@ -27,23 +28,27 @@ function walkFiles(dir, exts) {
   return out
 }
 
-// 1. 扫描前端 Vue/JS 与后台 HTML 是否存在危险动态执行或未转义 DOM 注入槽
-const uiFiles = [
+// 1. 扫描前端 Vue/JS、边缘 Worker 与后台 HTML 是否存在危险动态执行、DOM 注入或明文边缘密钥头
+const uiAndRuntimeFiles = [
   ...walkFiles(path.join(ROOT, 'src'), ['.js', '.vue']),
-  ...walkFiles(path.join(ROOT, 'defense-template/client'), ['.js']),
+  ...walkFiles(path.join(ROOT, 'defense-template'), ['.js']),
+  path.join(ROOT, 'deploy/cloudflare-worker.js'),
   path.join(ROOT, 'server/admin/index.html')
 ]
 const unsafeSinks = []
-for (const file of uiFiles) {
+for (const file of uiAndRuntimeFiles) {
   const rel = path.relative(ROOT, file)
   const text = fs.readFileSync(file, 'utf8')
   const stripped = text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
-  if (/\beval\s*\(/.test(stripped) || /\bnew\s+Function\s*\(/.test(stripped)) unsafeSinks.push(`${rel}:eval/Function`)
+  if (/(?<!\.)\beval\s*\(/.test(stripped) || /\bnew\s+Function\s*\(/.test(stripped)) unsafeSinks.push(`${rel}:eval/Function`)
   if (/\.(innerHTML|outerHTML)\s*=/.test(stripped) || /\bdocument\.write\s*\(/.test(stripped) || /\bv-html\s*=/.test(stripped)) {
     unsafeSinks.push(`${rel}:unsafeDOM`)
   }
+  if (/\.set\s*\(\s*['"]x-origin-secret['"]/i.test(stripped)) {
+    unsafeSinks.push(`${rel}:plaintextOriginHeader`)
+  }
 }
-audit('前端与管理后台零 eval / new Function / innerHTML / v-html 危险注入点', unsafeSinks.length === 0, unsafeSinks.join(', '))
+audit('前端/边缘网关/后台零 eval / innerHTML / v-html 危险注入点且零明文 X-Origin-Secret 传输', unsafeSinks.length === 0, unsafeSinks.join(', '))
 
 // 2. 扫描 /admin HTML 是否彻底移除了内联 style="..." 属性（保障 style-src 零 unsafe-inline CSP 不报错）
 const adminHtml = fs.readFileSync(path.join(ROOT, 'server/admin/index.html'), 'utf8')
@@ -52,14 +57,28 @@ const hasStyleNonce = /<style\s+nonce="__CSP_NONCE__"/i.test(adminHtml)
 const hasScriptNonce = /<script\s+nonce="__CSP_NONCE__"/i.test(adminHtml)
 audit('/admin 页面零内联 style 属性且脚本/样式全部绑定动态 Nonce', !hasInlineStyleAttr && hasStyleNonce && hasScriptNonce)
 
-// 3. 扫描 Dockerfile 最小权限配置 (非 root 运行 + 剥离 devDependencies)
+// 3. 运行期安全基线校验（STRICT_CSP 默认零 unsafe-inline + 生产态 fail-closed）
+let failClosedOk = !/unsafe-inline|unsafe-eval/i.test(STRICT_CSP)
+const prevEnv = process.env.NODE_ENV
+try {
+  process.env.NODE_ENV = 'production'
+  let threwMissing = false, threwWeak = false
+  try { createWebDefenseKit({ originSecret: '', keyring: 'k1:' + 'a'.repeat(64) }) } catch { threwMissing = true }
+  try { createWebDefenseKit({ originSecret: 'replace-with-placeholder-0123456789abcdef', keyring: 'k1:' + 'a'.repeat(64) }) } catch { threwWeak = true }
+  failClosedOk = failClosedOk && threwMissing && threwWeak
+} finally {
+  process.env.NODE_ENV = prevEnv
+}
+audit('防御核心 STRICT_CSP 零 unsafe-inline 且生产态默认 fail-closed 强校验通过', failClosedOk)
+
+// 4. 扫描 Dockerfile 最小权限配置 (非 root 运行 + 剥离 devDependencies)
 const dockerfile = fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8')
 audit(
   'Dockerfile 已启用非特权 USER node 且生产镜像剥离开发依赖',
   /^\s*USER\s+node\b/m.test(dockerfile) && dockerfile.includes('npm prune --omit=dev')
 )
 
-// 4. 扫描 Git 追踪列表零敏感文件泄露
+// 5. 扫描 Git 追踪列表零敏感文件泄露
 const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT }).toString('utf8').trim().split('\n').filter(Boolean)
 const leakedFiles = tracked.filter(f =>
   f === '.env' ||
@@ -70,7 +89,7 @@ const leakedFiles = tracked.filter(f =>
 )
 audit('Git 版本库追踪列表零敏感凭证/数据库/日志文件', leakedFiles.length === 0, leakedFiles.join(', '))
 
-// 5. 扫描生产构建产物 dist/ 轻量化预算、零 SourceMap 与关键协议头混淆隐匿度
+// 6. 扫描生产构建产物 dist/ 轻量化预算、零 SourceMap 与关键协议头混淆隐匿度
 const distAssets = path.join(ROOT, 'dist/assets')
 if (fs.existsSync(distAssets)) {
   const files = fs.readdirSync(distAssets)
@@ -83,7 +102,7 @@ if (fs.existsSync(distAssets)) {
     totalBytes += buf.length
     allJs += buf.toString('utf8')
   }
-  const hiddenTokens = ['X-Envelope-Id', 'X-PoW-Nonce', 'X-Signature', '/api/auth/handshake', 'matrix-envelope-hs-v1', 'WXJC']
+  const hiddenTokens = ['X-Envelope-Id', 'X-PoW-Nonce', 'X-Timestamp', '/api/auth/handshake', 'matrix-envelope-hs-v1', 'WXJC']
   const exposed = hiddenTokens.filter(t => allJs.includes(t))
   audit(
     '生产构建产物轻量化 (<160KB)、零 SourceMap 且加密协议头/词库 100% 隐匿',
